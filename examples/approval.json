@@ -1,0 +1,10 @@
+{
+  "kind": "approval",
+  "payload": {
+    "accepted_risks": [],
+    "decision": "sha256:fbc5ad75e2c6e0d5161e372b32642ec43d7de8c66f62fde06d919f83ac387ede",
+    "domain": "gie-demo-a48d8f0a8f8f4ed5a2bbcc09ffe4d9b1"
+  },
+  "principal": "approver",
+  "signature": "149bdbcd969c996d1c22e05b9a8b52b3cc8ff135dbe941c61fe4c06f2ee11c9277d442cb57ecad899904214079fbe29fb3a4d2b77987553009ebe55d1e262903"
+}

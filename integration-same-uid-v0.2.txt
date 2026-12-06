@@ -1,0 +1,6 @@
+Services started: distinct processes, same UID (not an access boundary)
+Witnessed release: sha256:802c5eb0db061f4250eb6f7a14a2167ed4766976d729c5da08651a7622b716b9 CONSUMED
+Restart with matching witness: CONSUMED
+Bad candidate: DENIED
+Runtime outcome: CONTAINMENT_REQUIRED
+Witness outage: DENIED; kernel halted

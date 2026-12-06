@@ -1,0 +1,11 @@
+{
+  "kind": "checkpoint",
+  "payload": {
+    "domain": "gie-demo-a48d8f0a8f8f4ed5a2bbcc09ffe4d9b1",
+    "head": "sha256:04844a55458135d7d0ca26cad6fe7d8232e792ccf6baad1a9e2af93f459df60f",
+    "policy": "sha256:841e232f46dff81a99ed5a1af0b81560b05e0343f10b4d5f0543bdd093347deb",
+    "seq": 4
+  },
+  "principal": "kernel",
+  "signature": "585d79cfd958685244eae147c1d0f6e62000dab3836b3af81dc587e2261cc7d4deafc249a3a8ca56eab8cb1d90c76fdbb2a996db253f317ee7e3052d39a86f0f"
+}

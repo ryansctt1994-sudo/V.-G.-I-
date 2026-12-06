@@ -1,0 +1,95 @@
+name: GIE live Rekor test
+
+# Manual only. Start it from the Actions tab: choose "GIE live Rekor test",
+# then "Run workflow". GitHub offers that button once this file is on the
+# default branch.
+#
+# With "Publish" off (the default) this is a dry run: it checks that the Rekor
+# log key pinned below matches what rekor.sigstore.dev serves and signs the
+# log's current checkpoint, and publishes nothing.
+#
+# With "Publish" on it runs gie/live_rekor04.py against the public Rekor log.
+# Each run generates throwaway keys and permanently publishes a few
+# hashedrekord entries. Each entry holds only a SHA-256 hash of a kernel
+# checkpoint, an ECDSA signature over it, and the throwaway public key.
+# No repository secrets are used. Entries on the public log cannot be removed.
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish throwaway entries to the public Rekor log (permanent). Off = dry run."
+        type: boolean
+        default: false
+
+run-name: ${{ inputs.publish && 'Live Rekor test (publish)' || 'Live Rekor test (dry run)' }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gie-live-rekor
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  live-rekor:
+    name: ${{ inputs.publish && 'Live Rekor test (publish)' || 'Live Rekor test (dry run)' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+      REKOR_URL: https://rekor.sigstore.dev
+      # rekor.sigstore.dev (Rekor v1) log key, pinned from Sigstore's own
+      # trusted_root.json (tuf-repo-cdn.sigstore.dev), not from the endpoint.
+      # The log ID is the SHA-256 of this key in DER form.
+      REKOR_LOG_ID: c0d23d6ad406973f9559f3ba2d1ca01f84147d8ffc5b8445c224f98b9591801d
+      REKOR_PUBLIC_KEY_B64: MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE2G2Y+2tabdTV5BcGiBIx0a9fAFwrkBbmLSGtks4L3qX6yYY0zufBnhC8Ur/iy55GhWP/9A/bY2LhC30M9+RYtw==
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install requirements
+        run: python -m pip install --disable-pip-version-check --no-input -r requirements.txt
+
+      - name: Check the pinned log key and read the current checkpoint origin
+        id: pins
+        run: python -I .github/scripts/live_rekor_ci.py pins "$RUNNER_TEMP/live-rekor"
+
+      - name: Publish throwaway entries and verify them
+        id: live
+        if: inputs.publish
+        env:
+          ORIGIN: ${{ steps.pins.outputs.origin }}
+          SIGNER: ${{ steps.pins.outputs.signer }}
+        run: |
+          python -W ignore::ResourceWarning -m gie.live_rekor04 \
+            --log-key "$RUNNER_TEMP/live-rekor/rekor.pem" \
+            --origin "$ORIGIN" --signer "$SIGNER" --publish 2>&1 \
+            | tee "$RUNNER_TEMP/live-rekor/live-rekor-output.txt"
+
+      - name: Summarize the live test
+        if: always() && inputs.publish && steps.pins.outcome == 'success'
+        run: python -I .github/scripts/live_rekor_ci.py summary "$RUNNER_TEMP/live-rekor/live-rekor-output.txt"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: live-rekor-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/live-rekor/pins.json
+            ${{ runner.temp }}/live-rekor/live-rekor-output.txt
+          if-no-files-found: ignore
+          retention-days: 90

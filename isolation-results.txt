@@ -1,0 +1,7 @@
+Generator filesystem probes:
+DENIED verifier/key
+DENIED governance/db
+DENIED policy.json
+DENIED gie/demo.py
+Verifier subprocess signature accepted; release state: CONSUMED
+UID separation demonstrated; no malicious-code sandbox, network isolation or hardware key protection.

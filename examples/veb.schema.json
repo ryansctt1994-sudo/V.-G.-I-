@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GIE v0.1 VEB shape",
+  "type": "object",
+  "properties": {
+    "principal": {
+      "const": "verifier"
+    },
+    "kind": {
+      "const": "veb"
+    },
+    "payload": {
+      "type": "object",
+      "properties": {
+        "challenge": {
+          "type": "object",
+          "properties": {
+            "principal": {
+              "const": "kernel"
+            },
+            "kind": {
+              "const": "challenge"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "candidate": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                },
+                "domain": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "artifact": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                },
+                "spec": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                },
+                "epoch": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "policy": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                },
+                "verification_baseline": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                },
+                "environment": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                },
+                "expires": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "candidate",
+                "domain",
+                "artifact",
+                "spec",
+                "epoch",
+                "policy",
+                "verification_baseline",
+                "environment",
+                "expires"
+              ],
+              "additionalProperties": false
+            },
+            "signature": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{128}$"
+            }
+          },
+          "required": [
+            "principal",
+            "kind",
+            "payload",
+            "signature"
+          ],
+          "additionalProperties": false
+        },
+        "observed_artifact": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "observed_spec": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "observed_baseline": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "observed_environment": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "checks": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "enum": [
+              "passed",
+              "failed",
+              "unknown"
+            ]
+          }
+        },
+        "evidence_digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "residual_risks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "challenge",
+        "observed_artifact",
+        "observed_spec",
+        "observed_baseline",
+        "observed_environment",
+        "checks",
+        "evidence_digest",
+        "residual_risks"
+      ],
+      "additionalProperties": false
+    },
+    "signature": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{128}$"
+    }
+  },
+  "required": [
+    "principal",
+    "kind",
+    "payload",
+    "signature"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,35 @@
+name: GIE independent audit
+on:
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: gie-independent-audit
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Pin a reviewed immutable checkout commit before production use.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Install audited dependency
+        run: python3 -m pip install -r requirements.txt
+      - name: Audit Rekor and signed preimages
+        env:
+          GIE_MONITOR_KEY_HEX: ${{ secrets.GIE_MONITOR_KEY_HEX }}
+          GIE_MONITOR_NAME: ${{ vars.GIE_MONITOR_NAME }}
+          GIE_FEED: ${{ vars.GIE_FEED }}
+        run: |
+          set -eu
+          test -f monitor-state.db
+          python3 -m gie.poll_monitor --config-dir public-config --name "$GIE_MONITOR_NAME" --db monitor-state.db --feed "$GIE_FEED" --output monitor-status.json
+      - name: Persist independent state
+        run: |
+          git config user.name 'GIE independent monitor'
+          git config user.email 'gie-monitor@users.noreply.github.com'
+          git add monitor-state.db monitor-status.json
+          git diff --cached --quiet || git commit -m 'Record verified continuity checkpoint'
+          git push

@@ -1,0 +1,44 @@
+MODELED command: python -m gie.model_v04
+MODELED: 2-of-2; at least one monitor honest, log append-only, one rollback, one authorized artifact
+{
+  "states": 1032,
+  "transitions": 5576,
+  "violations": 0,
+  "double_release_states": 0,
+  "conditional_recovery_states": 96,
+  "unrecoverable": 0,
+  "counterexample": []
+}
+MODELED: both monitors may be compromised; expected counterexample
+{
+  "states": 1976,
+  "transitions": 10739,
+  "violations": 16,
+  "double_release_states": 16,
+  "conditional_recovery_states": 96,
+  "unrecoverable": 0,
+  "counterexample": [
+    "compromise monitor 1",
+    "compromise monitor 2",
+    "intent",
+    "local commit",
+    "witness",
+    "inclusion",
+    "monitor a",
+    "monitor b",
+    "final commit",
+    "return release",
+    "triple rollback",
+    "restart",
+    "intent",
+    "local commit",
+    "witness",
+    "inclusion",
+    "monitor a",
+    "monitor b",
+    "final commit",
+    "return release"
+  ]
+}
+MODELED: conditional recoverability is existential under restored services and retained local journal; not unconditional liveness.
+Exit status: 0

@@ -1,0 +1,15 @@
+TESTED command: curl -sS --connect-timeout 5 --max-time 10 https://rekor.sigstore.dev/api/v1/log
+curl: (6) Could not resolve host: rekor.sigstore.dev
+Exit status: 6
+PROPOSED: no public upload, inclusion, restart, UUID, or log index was obtained. DNS failed before any upload.
+TESTED command: python -m gie.live_rekor04 --help
+usage: live_rekor04.py [-h] --log-key LOG_KEY --origin ORIGIN --signer SIGNER
+                       [--publish]
+
+options:
+  -h, --help         show this help message and exit
+  --log-key LOG_KEY
+  --origin ORIGIN
+  --signer SIGNER
+  --publish
+Exit status: 0
