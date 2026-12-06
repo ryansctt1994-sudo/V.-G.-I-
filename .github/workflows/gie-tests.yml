@@ -1,0 +1,90 @@
+name: GIE tests
+
+# Runs the full test suite and the three bounded models twice: normally and
+# under `python -O`, which strips `assert` statements. Both runs must pass,
+# and a skipped test counts as a failure.
+#
+# Pushes to this repository run through `push`. `pull_request` only adds
+# runs for pull requests opened from forks, so a branch here is not tested twice.
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gie-tests-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  tests:
+    name: Tests and models (${{ matrix.mode }})
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: python
+            flags: ""
+          - mode: python -O
+            flags: "-O"
+    env:
+      PYFLAGS: ${{ matrix.flags }}
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install requirements
+        run: python -m pip install --disable-pip-version-check --no-input -r requirements.txt
+
+      - name: Confirm the interpreter mode
+        run: |
+          flags=(); want=0
+          if [ -n "$PYFLAGS" ]; then flags=("$PYFLAGS"); want=1; fi
+          python "${flags[@]}" -c 'import sys; print("Python", sys.version.split()[0], "optimize =", sys.flags.optimize)'
+          got=$(python "${flags[@]}" -c 'import sys; print(sys.flags.optimize)')
+          [ "$got" = "$want" ] || { echo "::error::expected optimize=$want, got $got"; exit 1; }
+
+      # Runs as root, like the reference results: test_distinct_real_uids
+      # provisions distinct file owners and is skipped without root.
+      - name: Test suite
+        run: |
+          log="$RUNNER_TEMP/tests.log"
+          flags=(); if [ -n "$PYFLAGS" ]; then flags=("$PYFLAGS"); fi
+          sudo env PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 "$(command -v python)" "${flags[@]}" \
+            -W ignore::ResourceWarning -m unittest discover -s tests -v 2>&1 | tee "$log"
+          # unittest's own verdict line: "OK", "OK (skipped=1)", "FAILED (...)".
+          verdict=$(grep -E '^(OK|FAILED)( \(.*\))?$' "$log" | tail -n 1 || true)
+          ran=$(grep -E '^Ran [0-9]+ tests? in ' "$log" | tail -n 1 || true)
+          if [ -z "$ran" ] || [ "$verdict" != "OK" ]; then
+            echo "::error::Test suite did not finish with a plain OK (got: ${verdict:-no verdict}). Skipped tests count as failures here."
+            exit 1
+          fi
+          echo "### Test suite, $([ -n "$PYFLAGS" ] && echo 'python -O' || echo python): $ran, OK, none skipped" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Bounded models
+        run: |
+          flags=(); if [ -n "$PYFLAGS" ]; then flags=("$PYFLAGS"); fi
+          for model in gie.model gie.model_transparency gie.model_v04; do
+            echo "::group::$model"
+            python "${flags[@]}" -m "$model"
+            echo "::endgroup::"
+            echo "- $model: passed" >> "$GITHUB_STEP_SUMMARY"
+          done
