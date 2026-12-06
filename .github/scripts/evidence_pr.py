@@ -171,6 +171,8 @@ def cmd_stage(a):
     need(re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/(?!\.\.?$)[A-Za-z0-9_.-]{1,100}', a.repository) is not None,
          'bad repository name')
     need(re.fullmatch('[0-9a-f]{40}', a.commit) is not None, 'bad commit')
+    need(re.fullmatch(re.escape(a.repository) + r'/\.github/workflows/gie-live-rekor\.yml@refs/heads/[A-Za-z0-9._/-]{1,200}',
+                      a.workflow_ref) is not None and '..' not in a.workflow_ref, 'bad workflow ref')
     need(a.server_url == 'https://github.com', 'unexpected server URL')
     repo = Path(a.repo)
     need((repo / '.git').is_dir() and not repo.is_symlink(), 'not a git checkout: %s' % repo)
@@ -192,11 +194,14 @@ def cmd_stage(a):
         'run_attempt': int(a.attempt),
         'run_url': '%s/%s/actions/runs/%s/attempts/%s' % (a.server_url, a.repository, a.run_id, a.attempt),
         'workflow_commit': a.commit,
+        'workflow_ref': a.workflow_ref,
         'artifact': {'id': int(digits(a.artifact_id, 'artifact id')), 'name': 'live-rekor-' + run,
                      'sha256': got, 'size': len(data), 'file': zip_name},
         'manifest_sha256': hex64(a.manifest_sha256, 'manifest digest'),
         'checked_by': {'verifier': 'evidence/verify_live_rekor.py', 'verifier_sha256': hashlib.sha256(verifier).hexdigest(),
                        'commit': a.commit, 'key': 'the Sigstore Rekor key pinned in the verifier'},
+        'custody': 'this repository only; not independently administered custody',
+        'audit_lifetime': 'not declared',
         'note': ('The zip is the artifact exactly as uploaded; its SHA-256 equals the digest GitHub recorded. '
                  'Added by a pull request that a person merges; the job that opened it cannot merge it.'),
     }
@@ -216,6 +221,9 @@ def cmd_stage(a):
         '',
         'This job only adds files under `evidence/runs/`. It never merges or approves: merging is your decision. '
         'To check the archive yourself, see `evidence/README.md`.',
+        '',
+        'Keeping it here is repository storage, not independently administered custody, and no audit lifetime has been declared '
+        '(ER-006 in `docs/evidence-retention-requirements.md`).',
         '',
     ])
     write_new(body_path, text.encode('utf-8'))
@@ -266,7 +274,7 @@ def main(argv=None):
     s.add_argument('--digest', required=True); s.add_argument('--manifest-sha256', required=True)
     s = sub.add_parser('stage'); s.add_argument('zip'); s.add_argument('repo')
     for name in ('--digest', '--manifest-sha256', '--run-id', '--attempt', '--artifact-id', '--repository',
-                 '--commit', '--server-url', '--verifier', '--body'):
+                 '--commit', '--workflow-ref', '--server-url', '--verifier', '--body'):
         s.add_argument(name, required=True)
     s = sub.add_parser('check-tree'); s.add_argument('repo'); s.add_argument('dest'); s.add_argument('--digest', required=True)
     a = p.parse_args(argv)

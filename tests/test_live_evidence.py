@@ -27,6 +27,7 @@ from gie.live_evidence import Evidence
 from gie import live_rekor04
 from test_transparency import tree, path
 from live_fake import subproof
+import live_fake
 
 FLAGS = ['-O'] if sys.flags.optimize else []
 ENV = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}
@@ -50,6 +51,31 @@ def verify(mode, archive, key):
 
 def files_of(archive):
     return sorted(p.relative_to(archive).as_posix() for p in Path(archive).rglob('*') if p.is_file())
+
+
+def sigstore_key():
+    return serialization.load_der_public_key(base64.b64decode(vl.SIGSTORE_REKOR_KEY_B64))
+
+
+def check_preserved_run(folder, log_key, workdir):
+    """Retrieve one run kept under evidence/runs/ as a later reader would, and verify it again (ER-006)."""
+    folder = Path(folder)
+    prov = vl.strict_json((folder / 'PROVENANCE.json').read_bytes(), 'PROVENANCE.json')
+    vl.need(isinstance(prov, dict) and prov.get('format') == 'gie-live-rekor-preservation/1', 'PROVENANCE.json: unknown format')
+    run = '%s-%s' % (prov['run_id'], prov['run_attempt'])
+    name = 'live-rekor-%s.zip' % run
+    vl.need(folder.name == run and prov['artifact']['file'] == name, 'PROVENANCE.json names a different run')
+    vl.need(sorted(p.name for p in folder.iterdir()) == sorted(['PROVENANCE.json', name]), 'unexpected files in ' + folder.name)
+    data = (folder / name).read_bytes()
+    vl.need(len(data) == prov['artifact']['size'] and hashlib.sha256(data).hexdigest() == prov['artifact']['sha256'],
+            'the stored zip differs from its provenance record')
+    dest = Path(tempfile.mkdtemp(dir=workdir)) / 'unpacked'
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = epr.main(['extract', str(folder / name), str(dest), '--digest', prov['artifact']['sha256'],
+                         '--manifest-sha256', prov['manifest_sha256']])
+    vl.need(code == 0, out.getvalue().strip())
+    return vl.examine(vl.inventory(dest), log_key, require_manifest=True)
 
 
 class LiveEvidence(unittest.TestCase):
@@ -563,6 +589,166 @@ class LiveEvidence(unittest.TestCase):
         with self.assertRaisesRegex(vl.Refused, 'invalid consistency proof'):
             vl.consistent(1, 2, b'\0' * 32, b'\0' * 32, ['00' * 32] * (vl.PROOF_LIMIT + 1), 't')
 
+    def test_every_preserved_run_in_the_repository_verifies(self):
+        """ER-006: every archive kept under evidence/runs/ is retrieved and verified again,
+        against the Sigstore key, on every CI run. No run has been preserved yet, so today
+        this checks zero archives; test_preservation_end_to_end runs the same check on a
+        synthetic kept run."""
+        runs_dir = ROOT / 'evidence' / 'runs'
+        runs = sorted(runs_dir.iterdir()) if runs_dir.exists() else []
+        checked = 0
+        for run in runs:
+            with self.subTest(run=run.name):
+                self.assertTrue(run.is_dir() and not run.is_symlink() and re.fullmatch('[1-9][0-9]*-[1-9][0-9]*', run.name), run)
+                check_preserved_run(run, sigstore_key(), self.base)
+                checked += 1
+        self.assertEqual(checked, len(runs))
+
+    # ER-002: no secret material ----------------------------------------------
+    def test_credentials_are_refused(self):
+        d = self.copy()
+        with open(d / 'live-rekor-output.txt', 'a') as f:
+            f.write('token ghp_' + 'A' * 36 + '\n')
+        self.reseal(d)
+        self.refused(d, 'private key material or credential in live-rekor-output.txt')
+
+    # ER-003: the checker picks the log and shard; the archive's own trust root cannot
+    def test_checker_can_pin_the_shard(self):
+        for origin, code, text in ((live_fake.ORIGIN, 0, 'shard named by the checker (--origin)'),
+                                   ('fixture.example - 124', 1, "not the one given with --origin"),
+                                   ('rekor.sigstore.dev - 1193050959916656506', 1, "not the one given with --origin")):
+            with self.subTest(origin=origin):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    got = vl.main(['check', str(self.sealed), '--log-key', str(self.key), '--origin', origin])
+                self.assertEqual(got, code, out.getvalue())
+                self.assertIn(text, out.getvalue())
+        code, out = verify('check', self.sealed, self.key)
+        self.assertIn('shard "%s" (tree ID %d), shard named by pins.json in the archive' % (live_fake.ORIGIN, live_fake.TREE_ID), out)
+
+    def test_archive_trust_root_cannot_name_its_own_log_key(self):
+        from cryptography.hazmat.primitives.asymmetric import ec, ed25519
+        from gie.kernel import sign, pub, digest, canonical
+        def resign(log_public=None):
+            d = self.copy()
+            trust = json.loads((d / 'evidence' / 'trust.json').read_bytes())
+            root = ed25519.Ed25519PrivateKey.generate()   # a trust root of the archive's own making
+            v02 = sign(root, 'root', 'v02_trust', trust['v02_trust']['payload'])
+            cfg = dict(trust['v04_trust']['payload'], local=digest(v02))
+            if log_public is not None:
+                cfg['proof'] = dict(cfg['proof'], log_public=log_public)
+            (d / 'evidence' / 'trust.json').write_bytes(canonical({'root_public': pub(root), 'v02_trust': v02,
+                                                                   'v04_trust': sign(root, 'root', 'v04_trust', cfg)}))
+            self.reseal(d)
+            return d
+        # The run's root key is archive-local organizational trust: re-signing it changes nothing external...
+        code, out = verify('check', resign(), self.key)
+        self.assertEqual(code, 0, out)
+        # ...and it can never name the log: that comes only from the checker's key.
+        attacker = ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()
+        self.refused(resign(attacker), 'trust config names a different log key')
+
+    # ER-004: more negative controls ---------------------------------------------
+    def test_substituted_publisher_key_is_refused(self):
+        from cryptography.hazmat.primitives.asymmetric import ec
+        d = self.copy()
+        (d / 'evidence' / 'publisher.pem').write_bytes(ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
+        self.reseal(d)
+        self.refused(d, 'trust config names a different publisher key')
+
+    def test_invalid_publisher_signature_is_refused(self):
+        from gie.kernel import canonical
+        d = self.copy()
+        p = d / 'evidence' / 'bodies' / '0002.json'
+        body = json.loads(p.read_bytes())
+        sig = bytearray(base64.b64decode(body['spec']['signature']['content']))
+        sig[-1] ^= 1
+        body['spec']['signature']['content'] = base64.b64encode(bytes(sig)).decode()
+        p.write_bytes(canonical(body))
+        self.rehash(d, 'bodies/0002.json')
+        self.refused(d, 'item 2: publisher signature does not verify')
+
+    def test_invalid_kernel_and_root_signatures_are_refused(self):
+        ev = self.sealed / 'evidence'
+        trust = json.loads((ev / 'trust.json').read_bytes())
+        kernel = trust['v04_trust']['payload']['kernel_public']
+        batch = json.loads((ev / 'preimages' / '0001.json').read_bytes())
+        self.assertEqual(vl.gie_verify(batch, 'kernel', kernel, 'v04_batch', 'b')['seq'], 1)
+        flipped = dict(batch, signature=batch['signature'][:-1] + ('0' if batch['signature'][-1] != '0' else '1'))
+        with self.assertRaisesRegex(vl.Refused, 'b: signature does not verify'):
+            vl.gie_verify(flipped, 'kernel', kernel, 'v04_batch', 'b')
+        with self.assertRaisesRegex(vl.Refused, 'b: signature does not verify'):
+            vl.gie_verify(batch, 'kernel', trust['root_public'], 'v04_batch', 'b')
+        # In an archive: a root signature that does not verify.
+        from gie.kernel import canonical
+        d = self.copy()
+        v04 = trust['v04_trust']
+        v04 = dict(v04, signature=v04['signature'][:-1] + ('0' if v04['signature'][-1] != '0' else '1'))
+        (d / 'evidence' / 'trust.json').write_bytes(canonical(dict(trust, v04_trust=v04)))
+        self.reseal(d)
+        self.refused(d, 'trust.json v04_trust: signature does not verify')
+
+    def test_mandatory_checks_survive_python_O(self):
+        # python -O strips assert statements; no check on the evidence path is one.
+        import ast
+        paths = [VERIFIER, ROOT / '.github' / 'scripts' / 'evidence_pr.py', *sorted((ROOT / 'gie').glob('*.py'))]
+        for path in paths:
+            with self.subTest(path=path.name):
+                found = [n.lineno for n in ast.walk(ast.parse(path.read_text())) if isinstance(n, ast.Assert)]
+                self.assertEqual(found, [])
+
+    # ER-005: global index versus shard-local leaf position ----------------------
+    def test_both_coordinates_are_kept_under_their_own_names(self):
+        for item in self.chain(self.sealed)['items']:
+            (uid, e), = json.loads((self.sealed / 'evidence' / item['entry']).read_bytes()).items()
+            self.assertEqual(item['uuid'], uid)
+            self.assertEqual(uid[:16], '%016x' % live_fake.TREE_ID)
+            self.assertEqual(item['log_index'], e['logIndex'])
+            self.assertEqual(item['leaf_index'], e['verification']['inclusionProof']['logIndex'])
+            self.assertEqual(item['log_index'] - item['leaf_index'], live_fake.GLOBAL_OFFSET)
+            self.assertLess(item['leaf_index'], item['tree_size'])
+        code, out = verify('check', self.sealed, self.key)
+        self.assertIn('every global log index is the shard-local leaf index + %d' % live_fake.GLOBAL_OFFSET, out)
+
+    def test_global_index_is_never_used_as_the_leaf_position(self):
+        d = self.copy()
+        chain = self.chain(d)
+        chain['items'][1]['leaf_index'] = chain['items'][1]['log_index']
+        self.rewrite_chain(d, chain)
+        self.reseal(d)
+        self.refused(d, 'item 2: chain.json metadata differs from the entry')
+        d = self.copy()
+        p = d / 'evidence' / 'entries' / '0002.json'
+        top = json.loads(p.read_bytes())
+        (uid, e), = top.items()
+        e['verification']['inclusionProof']['logIndex'] = e['logIndex']
+        p.write_bytes(json.dumps(top).encode())
+        self.rehash(d, 'entries/0002.json')
+        self.refused(d, 'item 2 entry: leaf index outside the tree')
+
+    def test_coordinates_keep_one_offset_across_entries(self):
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from gie.kernel import canonical
+        fake = live_fake.FakeRekor()
+        def raw(i, shift=0):
+            e = fake.entry(i)
+            e['logIndex'] += shift
+            signed = {k: e[k] for k in ('body', 'integratedTime', 'logID', 'logIndex')}
+            e['verification']['signedEntryTimestamp'] = base64.b64encode(
+                fake.key.sign(canonical(signed), ec.ECDSA(hashes.SHA256()))).decode()
+            return json.dumps({fake.uuid(i): e}).encode()
+        log = vl.Log(fake.key.public_key(), live_fake.ORIGIN, live_fake.SIGNER)
+        log.entry(raw(3), 'a')
+        log.entry(raw(7), 'b')
+        self.assertEqual(log.offset, live_fake.GLOBAL_OFFSET)
+        with self.assertRaisesRegex(vl.Refused, 'c: global log index minus shard-local leaf index differs'):
+            log.entry(raw(5, shift=1), 'c')
+        with self.assertRaisesRegex(vl.Refused, 'd: global log index is below the shard-local leaf index'):
+            vl.Log(fake.key.public_key(), live_fake.ORIGIN, live_fake.SIGNER).entry(raw(5, shift=-live_fake.GLOBAL_OFFSET - 1), 'd')
+
     # F04: the preservation path, end to end -----------------------------------
     def test_preservation_end_to_end(self):
         d = Path(tempfile.mkdtemp(dir=self.base))
@@ -589,6 +775,7 @@ class LiveEvidence(unittest.TestCase):
         git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'init')
         args = ['stage', str(zpath), str(repo), '--digest', digest, '--manifest-sha256', manifest, '--run-id', '47647288080',
                 '--attempt', '2', '--artifact-id', '5000', '--repository', 'o/r', '--commit', 'a' * 40,
+                '--workflow-ref', 'o/r/.github/workflows/gie-live-rekor.yml@refs/heads/main',
                 '--server-url', 'https://github.com', '--verifier', str(VERIFIER), '--body', str(d / 'body.md')]
         with quiet(None):
             self.assertEqual(epr.main(args), 0)
@@ -599,6 +786,18 @@ class LiveEvidence(unittest.TestCase):
         self.assertEqual(prov['manifest_sha256'], manifest)
         self.assertEqual(prov['checked_by']['verifier_sha256'], hashlib.sha256(VERIFIER.read_bytes()).hexdigest())
         self.assertNotIn(b'PRIVATE KEY', (run / 'PROVENANCE.json').read_bytes())
+        # Retrieval: the copy kept in the repository is read back and verified again (ER-006).
+        fixture_key = vl.p256(self.key.read_bytes(), 'fixture key')
+        self.assertEqual(check_preserved_run(run, fixture_key, d)['items'], 5)
+        bad = Path(tempfile.mkdtemp(dir=d)) / '47647288080-2'
+        shutil.copytree(run, bad)
+        z = bytearray((bad / 'live-rekor-47647288080-2.zip').read_bytes())
+        z[len(z) // 2] ^= 1
+        (bad / 'live-rekor-47647288080-2.zip').write_bytes(bytes(z))
+        with self.assertRaisesRegex(vl.Refused, 'stored zip differs from its provenance record'):
+            check_preserved_run(bad, fixture_key, d)
+        with self.assertRaisesRegex(vl.Refused, 'not the pinned Rekor log key'):
+            check_preserved_run(run, sigstore_key(), d)   # a fixture archive is not Sigstore evidence
         git('add', '--', 'evidence/runs/47647288080-2')
         with quiet(None):
             self.assertEqual(epr.main(['check-tree', str(repo), 'evidence/runs/47647288080-2', '--digest', digest]), 0)

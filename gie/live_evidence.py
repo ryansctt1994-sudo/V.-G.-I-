@@ -10,6 +10,8 @@ temporary directory, as the run happens:
   preimages/NNNN.json           each batch's exact canonical bytes (the SHA-256 preimage)
   bodies/NNNN.json              each exact hashedrekord body prepared for Rekor
   entries/NNNN.json             Rekor's response, byte for byte, to the final fetch
+                                (chain.json names its global log_index and its
+                                shard-local leaf_index separately)
   consistency/A-B.json          Rekor's consistency proof response from size A to size B
   transcript/index.jsonl        one line per exchange with Rekor during the run
   transcript/NNNNN.req, .res    the exact request and response bytes of each exchange
@@ -141,10 +143,19 @@ class Evidence:
             self.items[seq].update(body=f'bodies/{seq:04d}.json', body_sha256=digest)
 
     def entry(self, seq, raw, meta):
+        """Keep Rekor's verified entry response. log_index is Rekor's global
+        index (across shards); leaf_index is the shard-local Merkle position
+        its inclusion proof uses. Both are kept, under their own names."""
         need(seq in self.items, 'entry for a batch that was never kept')
+        top = json.loads(raw)
+        need(type(top) is dict and len(top) == 1, 'entry response is not one entry')
+        (_, e), = top.items()
+        leaf_index = e['verification']['inclusionProof']['logIndex']
+        need(type(leaf_index) is int and 0 <= leaf_index < meta['size'] and leaf_index <= meta['index'],
+             'invalid shard-local leaf index')
         digest = self.keep(f'entries/{seq:04d}.json', raw)
         self.items[seq].update(entry=f'entries/{seq:04d}.json', entry_sha256=digest, uuid=meta['uuid'],
-                               log_index=meta['index'], integrated_time=meta['integrated_time'],
+                               log_index=meta['index'], leaf_index=leaf_index, integrated_time=meta['integrated_time'],
                                tree_size=meta['size'], root=meta['root'])
 
     def link(self, a, b, raw):

@@ -258,7 +258,8 @@ jobs:
           python3 -I src/.github/scripts/evidence_pr.py stage "$RUNNER_TEMP/download/artifact.zip" base \
             --digest "$ZIP_SHA256" --manifest-sha256 "$MANIFEST_SHA256" \
             --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --artifact-id "$ARTIFACT_ID" \
-            --repository "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" --server-url "$GITHUB_SERVER_URL" \
+            --repository "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" --workflow-ref "$GITHUB_WORKFLOW_REF" \
+            --server-url "$GITHUB_SERVER_URL" \
             --verifier src/evidence/verify_live_rekor.py --body "$RUNNER_TEMP/pr-body.md"
           git -C base add -- "evidence/runs/$RUN"
           python3 -I src/.github/scripts/evidence_pr.py check-tree base "evidence/runs/$RUN" --digest "$ZIP_SHA256"

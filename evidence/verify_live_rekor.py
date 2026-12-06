@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Offline verifier for a GIE live Rekor evidence archive.
 
-    python -I verify_live_rekor.py check ARCHIVE_DIR [--log-key FILE.pem]
-    python -I verify_live_rekor.py seal  ARCHIVE_DIR [--log-key FILE.pem]
+    python -I verify_live_rekor.py check ARCHIVE_DIR [--log-key FILE.pem] [--origin ORIGIN]
+    python -I verify_live_rekor.py seal  ARCHIVE_DIR [--log-key FILE.pem] [--origin ORIGIN]
 
 ARCHIVE_DIR is the unzipped artifact of a "Live Rekor test (publish)" run.
 check verifies the SHA-256 manifest and then everything below. seal (used by
@@ -23,14 +23,17 @@ nothing relies on it.
 
 What it checks, from the archive alone, with no network:
   - every file is a regular file with an expected name and size, and no file
-    holds private key material;
+    holds private key material or a GitHub token;
   - the Rekor log key is the pinned one (Sigstore's, or --log-key), and it
-    signed the tree head read before publishing;
+    signed the tree head read before publishing; the shard is the one named
+    in pins.json, or the one given with --origin;
   - each preimage hashes to the value in its hashedrekord body, and the
     throwaway publisher key signed it;
   - each Rekor entry carries exactly that body, a valid signed entry
     timestamp, an inclusion proof to a root, and a checkpoint for that root
     signed by the log key;
+  - the inclusion proof uses the shard-local leaf index, and every entry's
+    global log index is that leaf index plus one and the same offset;
   - consistency proofs link the starting tree head to every later head;
   - each preimage is a GIE batch signed by the kernel key named in the
     root-signed trust config, and the batches chain by hash;
@@ -59,6 +62,8 @@ TOTAL_LIMIT = 64 << 20
 FILE_COUNT = 20000
 PROOF_LIMIT = 64
 REFUSAL = 'SEAL-REFUSED.txt'
+# Never in an archive: private keys, and GitHub tokens (same pattern as .github/scripts/evidence_pr.py).
+SECRET = re.compile(rb'PRIVATE KEY|\b(gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})')
 TOP_FILES = ('preflight.json', 'served-public-key.txt', 'log-info.json', 'rekor.pem', 'pins.json', 'live-rekor-output.txt')
 EVIDENCE_DIRS = ('evidence', 'evidence/preimages', 'evidence/bodies', 'evidence/entries', 'evidence/consistency', 'evidence/transcript')
 NAME = re.compile(r'(preflight\.json|served-public-key\.txt|log-info\.json|rekor\.pem|pins\.json|live-rekor-output\.txt|SHA256SUMS'
@@ -261,6 +266,7 @@ class Log:
         self.log_id = sha(der(key))
         self.tree_id = origin.rsplit(' - ', 1)[1]
         self.heads = {}
+        self.offset = None
 
     def note(self, text, what):
         """Verify a signed checkpoint note; return (size, root)."""
@@ -312,7 +318,20 @@ class Log:
         need(root == hexhash(p['rootHash'], what + ' root'), what + ': inclusion proof does not reach the stated root')
         size, signed_root = self.note(p['checkpoint'], what)
         need(size == p['treeSize'] and signed_root == root, what + ': checkpoint is for a different tree head')
+        self.coordinates(e['logIndex'], p['logIndex'], what)
         return key, body, e
+
+    def coordinates(self, global_index, leaf_index, what):
+        """Rekor numbers entries globally across shards; Merkle proofs use the
+        shard-local leaf index. Within one shard the two differ by the same
+        offset (the entries in earlier shards) for every entry."""
+        need(is_int(global_index) and is_int(leaf_index) and global_index >= leaf_index,
+             what + ': global log index is below the shard-local leaf index')
+        offset = global_index - leaf_index
+        need(self.offset is None or offset == self.offset,
+             what + ': global log index minus shard-local leaf index differs from the other entries (%d, not %d)'
+             % (offset, self.offset if self.offset is not None else -1))
+        self.offset = offset
 
 
 # GIE batches ----------------------------------------------------------------
@@ -337,7 +356,7 @@ def batch_root(items):
 
 
 # The checks -----------------------------------------------------------------
-def examine(files, log_key, require_manifest):
+def examine(files, log_key, require_manifest, origin=None):
     report = {}
     if REFUSAL in files:
         reason = files[REFUSAL].decode('utf-8', 'replace').splitlines()[:1]
@@ -346,7 +365,7 @@ def examine(files, log_key, require_manifest):
     for name in TOP_FILES + ('evidence/chain.json', 'evidence/publisher.pem', 'evidence/trust.json', 'evidence/transcript/index.jsonl'):
         need(name in files, 'required file missing: ' + name)
     for name, data in files.items():
-        need(b'PRIVATE KEY' not in data, 'private key material in ' + name)
+        need(SECRET.search(data) is None, 'private key material or credential in ' + name)
     if require_manifest:
         report['manifest_files'] = check_manifest(files)
     else:
@@ -359,6 +378,7 @@ def examine(files, log_key, require_manifest):
     need(isinstance(pins['origin'], str) and re.fullmatch(r'(\S+) - ([0-9]{1,19})', pins['origin']) is not None, 'pins.json: bad origin')
     need(pins['signer'] == pins['origin'].rsplit(' - ', 1)[0], 'pins.json: signer does not match the origin')
     need(isinstance(pins['key_source'], str) and pins['key_source'].strip() != '', 'pins.json: no key source')
+    need(origin is None or pins['origin'] == origin, 'pins.json: the shard is %r, not the one given with --origin' % pins['origin'])
     log = Log(log_key, pins['origin'], pins['signer'])
     need(pins['log_id'] == log.log_id.hex(), 'pins.json: log ID is not the hash of the pinned key')
     info = strict_json(files['log-info.json'], 'log-info.json')
@@ -367,6 +387,8 @@ def examine(files, log_key, require_manifest):
     need(info.get('treeSize') == start[0] and pins['tree_size'] == start[0] and pins['root'] == start[1].hex(),
          'pins.json and log-info.json describe different tree heads')
     report['start'] = {'size': start[0], 'root': start[1].hex()}
+    report['log'] = {'log_id': log.log_id.hex(), 'origin': pins['origin'], 'tree_id': log.tree_id,
+                     'shard_pinned_by': 'the checker (--origin)' if origin is not None else 'pins.json in the archive'}
 
     publisher = p256(files['evidence/publisher.pem'], 'publisher.pem')
     need(der(publisher) != der(log_key), 'publisher key is the log key')
@@ -407,7 +429,7 @@ def examine(files, log_key, require_manifest):
     for position, item in enumerate(items, 1):
         need(isinstance(item, dict) and item.get('seq') == position, 'chain.json: items are not numbered 1..n')
         what = 'item %d' % position
-        exact_keys(item, 'seq uuid log_index integrated_time tree_size root preimage preimage_sha256 body body_sha256 entry entry_sha256', what)
+        exact_keys(item, 'seq uuid log_index leaf_index integrated_time tree_size root preimage preimage_sha256 body body_sha256 entry entry_sha256', what)
         need(item['preimage'] == 'preimages/%04d.json' % position and item['body'] == 'bodies/%04d.json' % position
              and item['entry'] == 'entries/%04d.json' % position, what + ': unexpected file names')
         preimage = evidence_file(item['preimage'], item['preimage_sha256'], what)
@@ -452,11 +474,12 @@ def examine(files, log_key, require_manifest):
         uid, logged, e = log.entry(entry_raw, what + ' entry', item['uuid'])
         need(logged == body_raw, what + ': Rekor entry holds a different body')
         proof_ = e['verification']['inclusionProof']
-        need(e['logIndex'] == item['log_index'] and e['integratedTime'] == item['integrated_time']
+        need(e['logIndex'] == item['log_index'] and proof_['logIndex'] == item['leaf_index'] and e['integratedTime'] == item['integrated_time']
              and proof_['treeSize'] == item['tree_size'] and proof_['rootHash'] == item['root'], what + ': chain.json metadata differs from the entry')
         heads.append((proof_['treeSize'], hexhash(proof_['rootHash'], what)))
         bodies[body_raw] = position
     report['items'] = len(items)
+    report['log']['global_index_offset'] = log.offset
 
     # Consistency from the starting head to every later head.
     expected, current = [], start
@@ -562,7 +585,7 @@ def sync_dir(directory):
         os.close(fd)
 
 
-def seal(archive, log_key):
+def seal(archive, log_key, origin=None):
     """Check an unsealed archive; only if every check passes, write SHA256SUMS.
 
     The manifest is written to SHA256SUMS.part and linked into place (never
@@ -572,7 +595,7 @@ def seal(archive, log_key):
     """
     archive = Path(archive)
     files = inventory(archive)
-    report = examine(files, log_key, require_manifest=False)
+    report = examine(files, log_key, require_manifest=False, origin=origin)
     manifest = manifest_text(files)
     need(inventory(archive) == files, 'archive changed while it was checked')
     target, part, created = archive / MANIFEST, archive / (MANIFEST + '.part'), False
@@ -624,6 +647,9 @@ def describe(report, mode):
         f'{"SEALED" if mode == "seal" else "VERIFIED"}: {report["items"]} published commitments, checked offline from the archive.',
         f'- Layer 1, existence: each entry verified against the pinned log key (signed entry timestamp, inclusion proof, signed checkpoint);'
         f' {report["consistency"]} consistency proof(s) link the starting tree head (size {report["start"]["size"]}) to every later head.',
+        f'- Log and shard: log ID {report["log"]["log_id"]}, shard "{report["log"]["origin"]}" (tree ID {report["log"]["tree_id"]}),'
+        f' shard named by {report["log"]["shard_pinned_by"]}; every global log index is the shard-local leaf index'
+        f' + {report["log"]["global_index_offset"]}.',
         f'- Layer 2, what each hash commits to: every preimage hashes to its published value, is signed by the publisher key,'
         f' is a kernel-signed GIE batch under the root-signed trust config, and chains to the previous one.',
         f'- Mandatory evidence: all of the above verified; nothing mandatory is missing or unauthenticated.',
@@ -648,6 +674,8 @@ def main(argv=None):
     parser.add_argument('mode', choices=('check', 'seal'))
     parser.add_argument('archive', type=Path)
     parser.add_argument('--log-key', type=Path, help='PEM file of the Rekor log key you trust (default: Sigstore rekor.sigstore.dev key)')
+    parser.add_argument('--origin', help='the shard you expect, as its checkpoint origin line, e.g. "rekor.sigstore.dev - 1193050959916656506"'
+                        ' (default: the one in pins.json, which the checkpoint signatures then authenticate)')
     args = parser.parse_args(argv)
     try:
         if args.log_key is not None:
@@ -655,9 +683,9 @@ def main(argv=None):
         else:
             log_key = serialization.load_der_public_key(base64.b64decode(SIGSTORE_REKOR_KEY_B64, validate=True))
         if args.mode == 'seal':
-            report = seal(args.archive, log_key)
+            report = seal(args.archive, log_key, args.origin)
         else:
-            report = examine(inventory(args.archive), log_key, require_manifest=True)
+            report = examine(inventory(args.archive), log_key, require_manifest=True, origin=args.origin)
     except Exception as e:
         reason = str(e) if isinstance(e, Refused) else 'unexpected %s: %s' % (type(e).__name__, e)
         print('REFUSED: ' + reason)

@@ -12,6 +12,12 @@ Labels used here:
 - **MODELED**: exercised only against a stand-in, or argued from documentation.
 - **PROPOSED**: not built or adopted.
 
+The requirements this evidence is assessed against, ER-001 to ER-006, are a
+**PROPOSED** specification (parent GIE-012, not ratified):
+[docs/evidence-retention-requirements.md](../docs/evidence-retention-requirements.md).
+How each clause is met, with code and test references, is in
+[docs/evidence-retention-compliance.md](../docs/evidence-retention-compliance.md).
+
 ## What a publish run keeps
 
 Everything below is in the run's artifact, `live-rekor-<run id>-<attempt>.zip`.
@@ -30,7 +36,7 @@ run that fails still keeps what it published. No private key is ever written.
 | `evidence/publisher.pem` | The run's throwaway publisher public key |
 | `evidence/trust.json` | The run's root public key and root-signed trust configs, which name the kernel, log and publisher keys |
 | `evidence/transcript/` | Every request to and response from Rekor during the run (`index.jsonl` plus `NNNNN.req` and `NNNNN.res`) |
-| `evidence/chain.json` | Index of the above, with each file's SHA-256; `status` is `complete` only for a run that finished |
+| `evidence/chain.json` | Index of the above, with each file's SHA-256 and each entry's UUID, global `log_index` and shard-local `leaf_index` (kept apart, see [Formats and algorithms](#formats-and-algorithms)); `status` is `complete` only for a run that finished |
 | `SHA256SUMS` | SHA-256 of every other file, written by the seal step only when every check below passed |
 | `SEAL-REFUSED.txt` | Present instead of `SHA256SUMS` when sealing was refused: the reason. The other files are kept for diagnosis and are not verified evidence |
 
@@ -80,6 +86,10 @@ kept is never published.
    python -I verify_live_rekor.py check FOLDER --log-key rekor-from-sigstore.pem
    ```
 
+   To also pin the shard yourself, add `--origin "rekor.sigstore.dev - <tree ID>"`
+   with the shard you expect. Without it, the shard is the one in `pins.json`,
+   which the log key's checkpoint signatures then authenticate.
+
    The script imports nothing from this repository, so you can copy it anywhere.
    It prints `VERIFIED` or `REFUSED` with the reason, and exits 0 or 1.
    The trust anchor is the key you pass, or the script's own pinned copy; the
@@ -92,9 +102,10 @@ if any of it is missing or does not verify, `check` and `seal` refuse.
 
 - **Integrity:** `SHA256SUMS` lists exactly the files present and each hash
   matches. Every file has an expected name, is a regular file (no links) and is
-  under 1 MiB, and no file holds private key material.
+  under 1 MiB, and no file holds private key material or a GitHub token.
 - **Log identity:** `rekor.pem` is the key you trust, `pins.json` names its log
-  ID, and that key signed the tree head in `log-info.json`.
+  ID and shard (and that shard is the one given with `--origin`, if any), and
+  that key signed the tree head in `log-info.json` for that shard.
 - **The commitment (Layer 2):** for each item, the SHA-256 of
   `preimages/NNNN.json` is the hash in `bodies/NNNN.json`, and the publisher key
   in `publisher.pem` signed the preimage.
@@ -106,7 +117,10 @@ if any of it is missing or does not verify, `check` and `seal` refuse.
 - **Existence (Layer 1):** each `entries/NNNN.json` holds exactly that body, a
   signed entry timestamp from the log key, an inclusion proof to a root, and a
   checkpoint for that root signed by the log key. Its UUID ends in the body's
-  leaf hash.
+  leaf hash and starts with the shard's tree ID. The inclusion proof is checked
+  at the shard-local `leaf_index`; the global `log_index` must be that leaf
+  index plus one offset, the same for every entry, and `chain.json` must name
+  both as the entry does.
 - **Append-only:** consistency proofs link the starting tree head to every
   later head. Both ends of each link are tree heads that a checkpoint signed by
   the log key vouches for: the one in `log-info.json`, or an entry's. No two
@@ -135,6 +149,45 @@ to `SEAL-REFUSED.txt` and the job's summary. The unsealed files are still
 uploaded, for diagnosis. `check` refuses a folder that holds
 `SEAL-REFUSED.txt`, even if it also holds a manifest, and an archive that is
 already sealed is never sealed again or marked.
+
+### Formats and algorithms
+
+- **Canonical JSON** (preimages, bodies, `trust.json`): keys sorted, no spaces
+  (`,` and `:` separators), ASCII only, no floats or non-finite numbers, no
+  duplicate keys. The SHA-256 of a preimage is taken over exactly these bytes.
+- **GIE envelopes** (each batch, each checkpoint inside it, the two trust
+  configs): `{"principal", "kind", "payload", "signature"}`. The signature is
+  Ed25519 over `GIE-v0.1` followed by a zero byte and the canonical JSON of
+  `{"principal", "kind", "payload"}`, written as 128 hex digits; public keys
+  are the raw 32 bytes as 64 hex digits. Schema versions are carried in-band:
+  batches are kind `v04_batch`, their checkpoints `witness_checkpoint`, the
+  trust configs `v02_trust` and `v04_trust`, and `chain.json` names its own
+  format, `gie-live-rekor-evidence/1`.
+- **Batch fields:** `prev_checkpoint_hash` is `sha256:` plus the hex SHA-256 of
+  the previous preimage (null for the first); `root` is `sha256:` plus an
+  RFC 6962 Merkle root over the canonical JSON of each checkpoint (leaf =
+  SHA-256 of 0x00 and the bytes, node = SHA-256 of 0x01 and both children,
+  split at the largest power of two below the count).
+- **Trust:** `trust.json` holds the run's root public key and the two
+  root-signed configs. `v04_trust.local` is `sha256:` plus the hex SHA-256 of
+  the canonical `v02_trust` envelope. `v04_trust.proof` names the log key, the
+  publisher key and the shard. This is the run's own organizational trust; it
+  never decides which log is trusted (see Log identity above).
+- **Publisher signature:** ECDSA P-256 with SHA-256 over the preimage bytes, in
+  the hashedrekord v0.0.1 body (`spec.signature.content`, base64 DER), with the
+  publisher's PEM key in `spec.signature.publicKey.content` (base64).
+- **Rekor (v1):** the log ID is the SHA-256 of the log key in DER
+  (SubjectPublicKeyInfo) form. A signed entry timestamp is ECDSA P-256/SHA-256
+  over the canonical JSON of `body`, `integratedTime`, `logID` and `logIndex`.
+  A checkpoint is a signed note: the shard origin line, the tree size, the
+  base64 root, a blank line, then `— <signer> <base64 of key hint and DER
+  signature>`, where the key hint is the first 4 bytes of the log ID. The leaf
+  hash is the SHA-256 of 0x00 and the body bytes, and the entry UUID is the
+  16-hex-digit tree ID followed by that leaf hash. Inclusion proofs follow
+  RFC 9162 section 2.1.3.2 at the shard-local leaf index, and consistency
+  proofs section 2.1.4.2.
+- **Manifest:** `SHA256SUMS` has one line per file, `<hex>  <path>`, sorted by
+  path, covering every file but itself.
 
 ### Recomputing one hash by hand
 
@@ -169,7 +222,13 @@ base64 `body` decodes to the bytes of `evidence/bodies/0001.json`.
   chain, and the seal step refuses missing, edited, swapped, extra, linked,
   oversized or incomplete evidence, unsigned starting heads, entries without
   their signed checkpoint, links to unsigned heads and tampered supplementary
-  proofs. Injected failures at each step of the seal leave no manifest. Name,
+  proofs. It also refuses a substituted log or publisher key, a trust config of
+  the archive's own making that names another log key, an invalid publisher,
+  kernel or root signature, a GitHub token, a shard other than the one the
+  checker pinned, and an entry whose global log index is used as its Merkle
+  position or whose index offset differs from the others. No check on the
+  evidence path is an `assert`, so `python -O` changes nothing (also tested).
+  Injected failures at each step of the seal leave no manifest. Name,
   size, count and parser limits are tested at their boundaries. The script's
   Merkle checks are tested against an independent proof generator. The
   preservation path (zip, unpack, verify, stage, check the checkout) runs end
@@ -218,9 +277,11 @@ run in the same workflow:
    branch, `evidence/live-rekor-<run id>-<attempt>`:
    - `evidence/runs/<run id>-<attempt>/live-rekor-<run id>-<attempt>.zip`, the
      artifact byte for byte;
-   - `evidence/runs/<run id>-<attempt>/PROVENANCE.json`: the run, its commit,
-     the artifact's ID, SHA-256 and size, the manifest's SHA-256, and the
-     SHA-256 of the verifier that checked it.
+   - `evidence/runs/<run id>-<attempt>/PROVENANCE.json`: the run, its commit
+     and workflow ref, the artifact's ID, SHA-256 and size, the manifest's
+     SHA-256, the SHA-256 of the verifier that checked it, and two plain
+     statements: the custody is this repository only, and no audit lifetime
+     has been declared.
 
    Before committing, it refuses unless those two new plain files are the only
    change in its checkout and the staged zip is exactly the checked bytes. It
@@ -231,6 +292,12 @@ run in the same workflow:
 
 Either job's failure is reported in the run's summary ("Evidence NOT
 preserved") and as an error. The artifact itself is still kept for 90 days.
+
+Once a kept run is merged, the test suite reads every
+`evidence/runs/<run>/` folder back on every push, checks the zip against its
+`PROVENANCE.json`, unpacks it and verifies it again against the Sigstore key
+(`test_every_preserved_run_in_the_repository_verifies`). No run is kept yet,
+so today that test checks zero archives.
 
 ### What this does not guarantee
 
@@ -248,6 +315,9 @@ preserved") and as an error. The artifact itself is still kept for 90 days.
 - **The repository is not independent custody.** Whoever administers it can
   rewrite or delete it. Independent external custody remains a separate
   requirement.
+- **No audit lifetime is declared.** How long this evidence must stay
+  retrievable is a decision that has not been made, so no retention period is
+  claimed or tested (ER-006).
 
 ### Repository settings (not changed by this pull request)
 
@@ -257,8 +327,11 @@ preserved") and as an error. The artifact itself is still kept for 90 days.
   also lets workflows approve pull requests, so it needs its own review before
   it is switched on. Its current state could not be read from here. With it
   off, `evidence-pr` fails, deletes its branch and says so.
-- Optional: a branch rule on the default branch that requires a pull request,
-  so no workflow token can push to it directly.
+- Before that setting is switched on: a branch rule on the default branch
+  that requires a pull request, with no bypass for workflows where GitHub
+  offers that, so no workflow token can push to it directly (a prerequisite
+  in the December 6, 2026 review). Even then the token is not limited to the
+  evidence folder; that limit is in the job's code.
 
 ### Other options, not built (**PROPOSED**)
 

@@ -195,7 +195,8 @@ class Stage(Base):
 
     def stage(self, **change):
         a = {'digest': sha(self.data), 'manifest-sha256': sha(MANIFEST_BYTES), 'run-id': RUN, 'attempt': ATTEMPT,
-             'artifact-id': '5000', 'repository': 'owner/V.-G.-I-', 'commit': 'c' * 40, 'server-url': 'https://github.com',
+             'artifact-id': '5000', 'repository': 'owner/V.-G.-I-', 'commit': 'c' * 40,
+             'workflow-ref': 'owner/V.-G.-I-/.github/workflows/gie-live-rekor.yml@refs/heads/main', 'server-url': 'https://github.com',
              'verifier': str(self.verifier), 'body': str(self.d / 'body.md')}
         a.update(change)
         argv = ['stage', self.zip, change.pop('repo', self.repo)]
@@ -220,9 +221,15 @@ class Stage(Base):
                                             'size': len(self.data), 'file': 'live-rekor-%s-%s.zip' % (RUN, ATTEMPT)})
         self.assertEqual(prov['checked_by']['verifier_sha256'], sha(self.verifier.read_bytes()))
         self.assertEqual(prov['run_url'], 'https://github.com/owner/V.-G.-I-/actions/runs/%s/attempts/%s' % (RUN, ATTEMPT))
+        # ER-006: execution identity, and what this copy is and is not.
+        self.assertEqual(prov['workflow_commit'], 'c' * 40)
+        self.assertEqual(prov['workflow_ref'], 'owner/V.-G.-I-/.github/workflows/gie-live-rekor.yml@refs/heads/main')
+        self.assertEqual(prov['custody'], 'this repository only; not independently administered custody')
+        self.assertEqual(prov['audit_lifetime'], 'not declared')
         body = (self.d / 'body.md').read_text()
         self.assertIn(sha(self.data), body)
         self.assertIn('never merges or approves', body)
+        self.assertIn('not independently administered custody, and no audit lifetime has been declared', body)
         # Nothing else in the checkout changed.
         self.assertEqual(self.git('status', '--porcelain', '--untracked-files=all').decode().split('\n')[:-1],
                          ['?? %s/PROVENANCE.json' % DEST, '?? %s/live-rekor-%s-%s.zip' % (DEST, RUN, ATTEMPT)])
@@ -232,6 +239,10 @@ class Stage(Base):
                                ({'attempt': '-1'}, 'run attempt'), ({'artifact-id': 'x'}, 'artifact id'),
                                ({'repository': 'o/r/x'}, 'bad repository'), ({'repository': '../r'}, 'bad repository'),
                                ({'commit': 'c' * 39}, 'bad commit'), ({'server-url': 'https://evil.example'}, 'server URL'),
+                               ({'workflow-ref': 'other/repo/.github/workflows/gie-live-rekor.yml@refs/heads/main'}, 'workflow ref'),
+                               ({'workflow-ref': 'owner/V.-G.-I-/.github/workflows/other.yml@refs/heads/main'}, 'workflow ref'),
+                               ({'workflow-ref': 'owner/V.-G.-I-/.github/workflows/gie-live-rekor.yml@refs/pull/1/merge'}, 'workflow ref'),
+                               ({'workflow-ref': 'owner/V.-G.-I-/.github/workflows/gie-live-rekor.yml@refs/heads/a/../b'}, 'workflow ref'),
                                ({'digest': '1' * 64}, 'differs from the uploaded artifact digest'),
                                ({'manifest-sha256': 'x'}, 'manifest digest'),
                                ({'body': str(self.repo / 'body.md')}, 'outside the checkout'),
