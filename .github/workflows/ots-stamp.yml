@@ -1,0 +1,122 @@
+name: OpenTimestamps stamp
+
+# Manual only. Start it from the Actions tab: choose "OpenTimestamps stamp",
+# then "Run workflow". GitHub offers that button once this file is on the
+# default branch.
+#
+# Stamps one SHA-256 hash with OpenTimestamps, the way `ots stamp FILE` does
+# for a file with that hash, without the file itself:
+#   hash -> append 16 random bytes -> SHA-256 -> the 4 default calendars.
+# The calendars receive only that nonce-blinded hash. It needs replies from
+# at least 2 of the 4, as the ots client does.
+#
+# The .ots proof is committed to the ots-proofs branch (created on the first
+# run, holding only proofs) under ots/, and kept as a run artifact too.
+# The proof contains the hash and the nonce, so anyone who can see this
+# repository can read the hash from it. Nothing else is published.
+#
+# The proof starts out pending. A calendar puts it into a Bitcoin block within
+# a few hours; `ots upgrade` then completes it and `ots verify` checks it.
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha256:
+        description: "SHA-256 to stamp (64 lowercase hex). It will be readable in the committed proof."
+        type: string
+        required: true
+        default: 239ea2c52504314ca69e17d0f7c5ab5d1b743a21b02c5ebc17153bd567035fa3
+
+run-name: OpenTimestamps stamp
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ots-stamp
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  stamp:
+    name: Stamp the hash
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+      # Passed through the environment, never pasted into a script.
+      DIGEST: ${{ inputs.sha256 }}
+    steps:
+      - name: Check the hash
+        run: |
+          if [[ ! "$DIGEST" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::The input must be exactly 64 lowercase hex characters."
+            exit 1
+          fi
+
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install the OpenTimestamps client (pinned by hash)
+        run: |
+          python -m pip install --disable-pip-version-check --no-input \
+            --require-hashes --only-binary :all: -r .github/scripts/ots-requirements.txt
+
+      - name: Stamp
+        id: stamp
+        run: |
+          name="${DIGEST}-$(date -u +%Y%m%dT%H%M%SZ).ots"
+          mkdir -p "$RUNNER_TEMP/ots"
+          python -I .github/scripts/ots_stamp_hash.py "$DIGEST" "$RUNNER_TEMP/ots/$name" | tee "$RUNNER_TEMP/ots/stamp-output.txt"
+          ots info "$RUNNER_TEMP/ots/$name"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the proof as an artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ots-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ots/
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Commit the proof to the ots-proofs branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.stamp.outputs.name }}
+        run: |
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::${auth#AUTHORIZATION: basic }"
+          remote="https://github.com/${GITHUB_REPOSITORY}.git"
+          git init -q "$RUNNER_TEMP/proofs"
+          cd "$RUNNER_TEMP/proofs"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git -c http.extraheader="$auth" ls-remote --exit-code --heads "$remote" ots-proofs >/dev/null; then
+            git -c http.extraheader="$auth" fetch -q --depth 1 "$remote" ots-proofs
+            git checkout -q -b ots-proofs FETCH_HEAD
+          else
+            git checkout -q --orphan ots-proofs
+          fi
+          mkdir -p ots
+          cp "$RUNNER_TEMP/ots/$NAME" "ots/$NAME"
+          git add "ots/$NAME"
+          git commit -q -m "OpenTimestamps proof for ${DIGEST}"
+          git -c http.extraheader="$auth" push -q "$remote" HEAD:refs/heads/ots-proofs
+          {
+            echo "### OpenTimestamps proof"
+            echo "- Hash: \`$DIGEST\`"
+            echo "- Proof: \`ots/$NAME\` on branch \`ots-proofs\`"
+            grep '^calendars that accepted it:' "$RUNNER_TEMP/ots/stamp-output.txt" | sed 's/^/- /'
+            echo "- Status: pending until a Bitcoin block confirms it (run \`ots upgrade\` later)."
+          } >> "$GITHUB_STEP_SUMMARY"
