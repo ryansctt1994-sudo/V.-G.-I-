@@ -4,7 +4,7 @@ a39039de796271f9c5c935c57973f699fb8ce4a27de6839dc9f97fe901866871  ./README-v0.3.
 3d79ac1903c07b03d945527ab4c1d0fed4f325cd455720d38db66d25ce51d89a  ./README-v0.4.md
 86d5ac33335975d96845bf20842bf2e74954d32aa05a7a3fbc6e47a600bbf28b  ./README.md
 0bdad3778a24ae33908a1f6ca658ee7e7db3637e56945124a43b839f434e44c2  ./demo-results.txt
-9a17205457785b2d6ee74e942210dc38dad7bd51a196200902767baf2cb7ccb2  ./docs/evidence-retention-compliance.md
+206da583f5d07e65d9a788d7ad3aa55fc9b6b444178192088974795ee018759c  ./docs/evidence-retention-compliance.md
 0e04c0fdbb323bc64faaac53c363fcb07d80341bae280a391df04d2309f26359  ./docs/evidence-retention-requirements.md
 a1cb1dc2076e65db382e5519d801d2370f9b22871942cba35cbc9e1ccbfb89ea  ./evidence/README.md
 797e904445f7f1078d38bffae5d4dc7ad36f659bacb913fcc7523db4b7d6dc9b  ./evidence/verify_live_rekor.py

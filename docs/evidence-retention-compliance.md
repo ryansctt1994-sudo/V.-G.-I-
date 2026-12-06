@@ -7,8 +7,8 @@
 > No merge, live publication, workflow dispatch or settings change was made
 > or is authorized by it.
 
-Candidate: branch `live-rekor-evidence-retention` (PR #4), the commit that adds
-this file. The previous candidate, `d1081cd`, was assessed first; the gaps
+Candidate: branch `live-rekor-evidence-retention` (PR #4) at `a1b372c`, the
+commit that adds this file, or a later commit that changes only this document. The previous candidate, `d1081cd`, was assessed first; the gaps
 found there and fixed in this commit are listed under
 [Changes made during this assessment](#changes-made-during-this-assessment).
 
@@ -205,5 +205,11 @@ Local, in the build sandbox (as root, like CI), at this commit:
 | `python` | 188 tests, OK, none skipped | 61 tests, OK | `gie.model`, `gie.model_transparency`, `gie.model_v04` passed |
 | `python -O` | 188 tests, OK, none skipped | 61 tests, OK | all three passed |
 
-CI: GIE tests workflow run for this commit, both jobs; see the PR's checks
-(the run ID is added to this document once it has finished).
+CI: GIE tests workflow run
+[47654444036](https://github.com/ryansctt1994-sudo/V.-G.-I-/actions/runs/47654444036)
+on commit `a1b372c`, the commit that made the code changes above: both jobs
+green, "Tests and models (python)" (`optimize = 0`) and "(python -O)"
+(`optimize = 1`), each 188 core tests OK with none skipped, 61 helper tests
+OK, and the three models passing. The following commit changes only this
+paragraph and the root `SHA256SUMS`, so the line references above hold for
+both.
