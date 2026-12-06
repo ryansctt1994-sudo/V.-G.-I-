@@ -1,0 +1,2 @@
+12 reachable states, 14 transitions; no duplicate release or release without inclusion; dual rollback reachable and blocked.
+Assumes external registry cannot be rolled back. If all three stores return to authorization state, old inclusion alone cannot exclude a second release.

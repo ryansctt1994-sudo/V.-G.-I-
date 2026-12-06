@@ -1,0 +1,38 @@
+test_bad_artifact_actual_checks (test_kernel.AdversarialTests.test_bad_artifact_actual_checks) ... ok
+test_changed_suite (test_kernel.AdversarialTests.test_changed_suite) ... ok
+test_denial_does_not_advance (test_kernel.AdversarialTests.test_denial_does_not_advance) ... ok
+test_deployment_replay (test_kernel.AdversarialTests.test_deployment_replay) ... ok
+test_duplicate_authority_key (test_kernel.AdversarialTests.test_duplicate_authority_key) ... ok
+test_expired_authorization (test_kernel.AdversarialTests.test_expired_authorization) ... ok
+test_fabricated_evidence (test_kernel.AdversarialTests.test_fabricated_evidence) ... ok
+test_failed_check (test_kernel.AdversarialTests.test_failed_check) ... ok
+test_generator_changes_spec (test_kernel.AdversarialTests.test_generator_changes_spec) ... ok
+test_generator_forges_verifier (test_kernel.AdversarialTests.test_generator_forges_verifier) ... ok
+test_indeterminate_check (test_kernel.AdversarialTests.test_indeterminate_check) ... ok
+test_log_tamper (test_kernel.AdversarialTests.test_log_tamper) ... ok
+test_log_truncation_with_external_checkpoint (test_kernel.AdversarialTests.test_log_truncation_with_external_checkpoint) ... ok
+test_persistent_replay (test_kernel.AdversarialTests.test_persistent_replay) ... ok
+test_policy_tampering (test_kernel.AdversarialTests.test_policy_tampering) ... ok
+test_postapproval_substitution (test_kernel.AdversarialTests.test_postapproval_substitution) ... ok
+test_runtime_mismatch (test_kernel.AdversarialTests.test_runtime_mismatch) ... ok
+test_self_approval (test_kernel.AdversarialTests.test_self_approval) ... ok
+test_signed_policy_replacement (test_kernel.AdversarialTests.test_signed_policy_replacement) ... ok
+test_spec_and_suite_joint_change (test_kernel.AdversarialTests.test_spec_and_suite_joint_change) ... ok
+test_spec_revision_invalidates_authorization (test_kernel.AdversarialTests.test_spec_revision_invalidates_authorization) ... ok
+test_specifier_cannot_activate (test_kernel.AdversarialTests.test_specifier_cannot_activate) ... ok
+test_stale_evidence (test_kernel.AdversarialTests.test_stale_evidence) ... ok
+test_test_deletion (test_kernel.AdversarialTests.test_test_deletion) ... ok
+test_unaccepted_risk (test_kernel.AdversarialTests.test_unaccepted_risk) ... /mnt/data/gie-kernel-v0.1/gie/kernel.py:17: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x7fe8f936d210>
+  for k, a in v.items():
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_valid_flow (test_kernel.AdversarialTests.test_valid_flow) ... ok
+test_verification_replay (test_kernel.AdversarialTests.test_verification_replay) ... ok
+test_wrong_deployer (test_kernel.AdversarialTests.test_wrong_deployer) ... ok
+test_wrong_environment (test_kernel.AdversarialTests.test_wrong_environment) ... ok
+test_wrong_spec (test_kernel.AdversarialTests.test_wrong_spec) ... ok
+
+----------------------------------------------------------------------
+Ran 30 tests in 0.448s
+
+OK

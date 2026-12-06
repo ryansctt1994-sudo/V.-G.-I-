@@ -1,0 +1,13 @@
+Services started: distinct Linux UIDs
+Witnessed release: sha256:9f33c59b1ce902b874beb72a5561f64ae2c5dfe28f9274af06d1ff5390a1a58f CONSUMED
+Restart with matching witness: CONSUMED
+Bad candidate: DENIED
+Runtime outcome: CONTAINMENT_REQUIRED
+Generator DENIED: verifier/key
+Generator DENIED: kernel/key
+Generator DENIED: witness/key
+Generator DENIED: kernel/db
+Generator DENIED: witness/db
+Generator DENIED: constitution.json
+Generator DENIED: gie/services.py
+Witness outage: DENIED; kernel halted

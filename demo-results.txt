@@ -1,0 +1,6 @@
+Valid candidate: CONSUMED
+Release receipt: sha256:0479d2f629dc62d95f0a665fb9f28679169b7a9d32afea2d33df8258a371d148
+Invalid candidate: DENIED - mandatory verification not passed
+Runtime outcome: CONTAINMENT_REQUIRED
+Audit head: sha256:fcf3f42886efc301c56c135524e501ae55976ad6cd330f498453cbcd287022f3
+Demo only: no real deployment or OS isolation.

@@ -1,0 +1,2 @@
+Bounded model: 68 reachable states, 167 transitions; all four safety assertions hold.
+Scope: one candidate, one revision, abstract trusted cryptography, no real deployment or liveness proof.

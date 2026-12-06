@@ -1,0 +1,7 @@
+{
+  "id": "rate-limit-v1",
+  "intent": "protect upstream service while retaining availability",
+  "max_limit": 100,
+  "min_limit": 1,
+  "require_auth": true
+}

@@ -1,0 +1,23 @@
+{
+  "kind": "authorization",
+  "payload": {
+    "approval": "sha256:01dad13f9d21187c61c0182d1bbdd9b94cd0df383e579dbac322fd9b010549b5",
+    "authorization_id": "bd425d2e9ba75bfa7abf64c2221bf617",
+    "challenge": {
+      "artifact": "sha256:e9640f82f3b28a077bbbc903fe335706d06ee47457deb5c42ac60452ed64d7b3",
+      "candidate": "sha256:726f6b5ad1c576146350beffdcbd7f7fc5e4f0774c16ddf98e71d6f912bad06a",
+      "domain": "gie-demo-a48d8f0a8f8f4ed5a2bbcc09ffe4d9b1",
+      "environment": "sha256:d516b5e7006d68716fe26e6583ac1d7614429fc8defb283de4f82eae2c0d5364",
+      "epoch": 0,
+      "expires": 1796553128,
+      "policy": "sha256:841e232f46dff81a99ed5a1af0b81560b05e0343f10b4d5f0543bdd093347deb",
+      "spec": "sha256:1b1ac2ce283cedb4ac6e7899523769f10c17fc7c75ff0e56265959409f41a914",
+      "verification_baseline": "sha256:ffd7cc812153061155e55ffc4246989131ac2ff4175e288ffbac7b4a9e514e6e"
+    },
+    "decision": "sha256:fbc5ad75e2c6e0d5161e372b32642ec43d7de8c66f62fde06d919f83ac387ede",
+    "evidence_digest": "sha256:568e60fc029f2bb920e8c3035f680747a3b71ab21fb0b8dc018fcbb3f5fac9ae",
+    "veb_digest": "sha256:3424eee22fe0bc521ae5c50d0daa12de9af7a13d233048e43d2f78c0ad2189e4"
+  },
+  "principal": "kernel",
+  "signature": "13bda26338b92749743a92a033b93a5fa3524d851d69965027e26d2df0a39b1b6b701db0dbd9a8fb0772d80cf96fdecd3a91748e09ae0937d360f698f014da08"
+}

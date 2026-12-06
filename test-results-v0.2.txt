@@ -1,0 +1,146 @@
+test_abstract_model_and_concrete_happy_trace (test_hardened.WitnessTests.test_abstract_model_and_concrete_happy_trace) ... ok
+test_archive_tamper (test_hardened.WitnessTests.test_archive_tamper) ... ok
+test_complete_witnessed_flow (test_hardened.WitnessTests.test_complete_witnessed_flow) ... /mnt/data/gie-kernel-v0.2/gie/kernel.py:15: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x7f443e025120>
+  def check(v):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/mnt/data/gie-kernel-v0.2/gie/kernel.py:15: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x7f443e0247c0>
+  def check(v):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/mnt/data/gie-kernel-v0.2/gie/kernel.py:15: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x7f443e025210>
+  def check(v):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_denial_is_witnessed (test_hardened.WitnessTests.test_denial_is_witnessed) ... ok
+test_duplicate_json_rejected (test_hardened.WitnessTests.test_duplicate_json_rejected) ... ok
+test_forged_witness_receipt (test_hardened.WitnessTests.test_forged_witness_receipt) ... ok
+test_fork_rejected (test_hardened.WitnessTests.test_fork_rejected) ... ok
+test_generator_cannot_publish (test_hardened.WitnessTests.test_generator_cannot_publish) ... ok
+test_genesis_witnessed (test_hardened.WitnessTests.test_genesis_witnessed) ... ok
+test_live_tamper_halts (test_hardened.WitnessTests.test_live_tamper_halts) ... ok
+test_lost_ack_safe_restart (test_hardened.WitnessTests.test_lost_ack_safe_restart) ... ok
+test_missing_witness_db (test_hardened.WitnessTests.test_missing_witness_db) ... /usr/lib/python3.13/json/encoder.py:261: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x7f443e025300>
+  return _iterencode(o, 0)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/usr/lib/python3.13/json/encoder.py:261: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x7f443e0253f0>
+  return _iterencode(o, 0)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/usr/lib/python3.13/json/encoder.py:261: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x7f443e025210>
+  return _iterencode(o, 0)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/usr/lib/python3.13/json/encoder.py:261: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x7f443e026200>
+  return _iterencode(o, 0)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/usr/lib/python3.13/json/encoder.py:261: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x7f443e026020>
+  return _iterencode(o, 0)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/usr/lib/python3.13/json/encoder.py:261: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x7f443e0262f0>
+  return _iterencode(o, 0)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/usr/lib/python3.13/json/encoder.py:261: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x7f443e0264d0>
+  return _iterencode(o, 0)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/usr/lib/python3.13/json/encoder.py:261: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x7f443e026980>
+  return _iterencode(o, 0)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/usr/lib/python3.13/json/encoder.py:261: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x7f443e027010>
+  return _iterencode(o, 0)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_no_genesis_without_flag (test_hardened.WitnessTests.test_no_genesis_without_flag) ... ok
+test_no_release_on_witness_failure_at_consumption (test_hardened.WitnessTests.test_no_release_on_witness_failure_at_consumption) ... ok
+test_query_requires_signature (test_hardened.WitnessTests.test_query_requires_signature) ... ok
+test_replayed_witness_receipt (test_hardened.WitnessTests.test_replayed_witness_receipt) ... ok
+test_restart_exact (test_hardened.WitnessTests.test_restart_exact) ... ok
+test_restart_live_state_tamper (test_hardened.WitnessTests.test_restart_live_state_tamper) ... ok
+test_restart_truncated_log (test_hardened.WitnessTests.test_restart_truncated_log) ... ok
+test_rpc_not_arbitrary_dispatch (test_hardened.WitnessTests.test_rpc_not_arbitrary_dispatch) ... ok
+test_trust_config_tamper (test_hardened.WitnessTests.test_trust_config_tamper) ... ok
+test_unwitnessed_suffix_halts_restart (test_hardened.WitnessTests.test_unwitnessed_suffix_halts_restart) ... ok
+test_verifier_measures_inputs (test_hardened.WitnessTests.test_verifier_measures_inputs) ... /mnt/data/gie-kernel-v0.2/gie/kernel.py:18: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x7f443e027100>
+  need(type(k) is str and k.isascii(), 'invalid key'); check(a)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/mnt/data/gie-kernel-v0.2/gie/kernel.py:18: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x7f443e024040>
+  need(type(k) is str and k.isascii(), 'invalid key'); check(a)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/mnt/data/gie-kernel-v0.2/gie/kernel.py:18: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x7f443e026d40>
+  need(type(k) is str and k.isascii(), 'invalid key'); check(a)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/mnt/data/gie-kernel-v0.2/gie/kernel.py:18: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x7f443e026f20>
+  need(type(k) is str and k.isascii(), 'invalid key'); check(a)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/mnt/data/gie-kernel-v0.2/gie/kernel.py:18: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x7f443e027010>
+  need(type(k) is str and k.isascii(), 'invalid key'); check(a)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/mnt/data/gie-kernel-v0.2/gie/kernel.py:18: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x7f443e0267a0>
+  need(type(k) is str and k.isascii(), 'invalid key'); check(a)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/mnt/data/gie-kernel-v0.2/gie/kernel.py:18: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x7f443e026980>
+  need(type(k) is str and k.isascii(), 'invalid key'); check(a)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/mnt/data/gie-kernel-v0.2/gie/kernel.py:18: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x7f443e0264d0>
+  need(type(k) is str and k.isascii(), 'invalid key'); check(a)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/mnt/data/gie-kernel-v0.2/gie/kernel.py:18: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x7f443e0262f0>
+  need(type(k) is str and k.isascii(), 'invalid key'); check(a)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/mnt/data/gie-kernel-v0.2/gie/kernel.py:18: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x7f443e026020>
+  need(type(k) is str and k.isascii(), 'invalid key'); check(a)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/mnt/data/gie-kernel-v0.2/gie/kernel.py:18: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x7f443e026200>
+  need(type(k) is str and k.isascii(), 'invalid key'); check(a)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_verifier_wrong_measurement (test_hardened.WitnessTests.test_verifier_wrong_measurement) ... ok
+test_witness_key_overlap (test_hardened.WitnessTests.test_witness_key_overlap) ... ok
+test_witness_outage_after_commit (test_hardened.WitnessTests.test_witness_outage_after_commit) ... ok
+test_witness_outage_before_commit (test_hardened.WitnessTests.test_witness_outage_before_commit) ... ok
+test_bad_artifact_actual_checks (test_kernel.AdversarialTests.test_bad_artifact_actual_checks) ... ok
+test_changed_suite (test_kernel.AdversarialTests.test_changed_suite) ... ok
+test_denial_does_not_advance (test_kernel.AdversarialTests.test_denial_does_not_advance) ... ok
+test_deployment_replay (test_kernel.AdversarialTests.test_deployment_replay) ... ok
+test_duplicate_authority_key (test_kernel.AdversarialTests.test_duplicate_authority_key) ... ok
+test_expired_authorization (test_kernel.AdversarialTests.test_expired_authorization) ... ok
+test_fabricated_evidence (test_kernel.AdversarialTests.test_fabricated_evidence) ... ok
+test_failed_check (test_kernel.AdversarialTests.test_failed_check) ... ok
+test_generator_changes_spec (test_kernel.AdversarialTests.test_generator_changes_spec) ... ok
+test_generator_forges_verifier (test_kernel.AdversarialTests.test_generator_forges_verifier) ... ok
+test_indeterminate_check (test_kernel.AdversarialTests.test_indeterminate_check) ... ok
+test_log_tamper (test_kernel.AdversarialTests.test_log_tamper) ... /usr/lib/python3.13/unittest/case.py:253: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x7f443e0253f0>
+  def __exit__(self, exc_type, exc_value, tb):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/usr/lib/python3.13/unittest/case.py:253: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x7f443e025210>
+  def __exit__(self, exc_type, exc_value, tb):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/usr/lib/python3.13/unittest/case.py:253: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x7f443e026200>
+  def __exit__(self, exc_type, exc_value, tb):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/usr/lib/python3.13/unittest/case.py:253: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x7f443e0264d0>
+  def __exit__(self, exc_type, exc_value, tb):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_log_truncation_with_external_checkpoint (test_kernel.AdversarialTests.test_log_truncation_with_external_checkpoint) ... ok
+test_persistent_replay (test_kernel.AdversarialTests.test_persistent_replay) ... ok
+test_policy_tampering (test_kernel.AdversarialTests.test_policy_tampering) ... ok
+test_postapproval_substitution (test_kernel.AdversarialTests.test_postapproval_substitution) ... ok
+test_runtime_mismatch (test_kernel.AdversarialTests.test_runtime_mismatch) ... ok
+test_self_approval (test_kernel.AdversarialTests.test_self_approval) ... ok
+test_signed_policy_replacement (test_kernel.AdversarialTests.test_signed_policy_replacement) ... ok
+test_spec_and_suite_joint_change (test_kernel.AdversarialTests.test_spec_and_suite_joint_change) ... ok
+test_spec_revision_invalidates_authorization (test_kernel.AdversarialTests.test_spec_revision_invalidates_authorization) ... ok
+test_specifier_cannot_activate (test_kernel.AdversarialTests.test_specifier_cannot_activate) ... /usr/lib/python3.13/json/encoder.py:252: ResourceWarning: unclosed database in <sqlite3.Connection object at 0x7f443e0262f0>
+  _iterencode = c_make_encoder(
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_stale_evidence (test_kernel.AdversarialTests.test_stale_evidence) ... ok
+test_test_deletion (test_kernel.AdversarialTests.test_test_deletion) ... ok
+test_unaccepted_risk (test_kernel.AdversarialTests.test_unaccepted_risk) ... ok
+test_valid_flow (test_kernel.AdversarialTests.test_valid_flow) ... ok
+test_verification_replay (test_kernel.AdversarialTests.test_verification_replay) ... ok
+test_wrong_deployer (test_kernel.AdversarialTests.test_wrong_deployer) ... ok
+test_wrong_environment (test_kernel.AdversarialTests.test_wrong_environment) ... ok
+test_wrong_spec (test_kernel.AdversarialTests.test_wrong_spec) ... ok
+
+----------------------------------------------------------------------
+Ran 57 tests in 1.757s
+
+OK

@@ -1,0 +1,65 @@
+{
+  "kind": "constitution",
+  "payload": {
+    "domain": "gie-demo-a48d8f0a8f8f4ed5a2bbcc09ffe4d9b1",
+    "environment": "sha256:d516b5e7006d68716fe26e6583ac1d7614429fc8defb283de4f82eae2c0d5364",
+    "initial_spec": "sha256:1b1ac2ce283cedb4ac6e7899523769f10c17fc7c75ff0e56265959409f41a914",
+    "invariants": {
+      "GIE-001": "No self-authorization of implementations",
+      "GIE-002": "Protected constraints require independent change authorization",
+      "GIE-003": "Missing invalid or stale evidence denies deployment",
+      "GIE-004": "Artifact traceable to specification",
+      "GIE-005": "Policy changes require independently authenticated approval",
+      "GIE-006": "Runtime violations require predefined containment or escalation",
+      "GIE-007": "Exceptions scoped attributable time-limited and auditable",
+      "GIE-008": "Evidence originates from authorized verification environment",
+      "GIE-009": "Authorization bound to exact artifact",
+      "GIE-010": "Governance infrastructure subject to independent verification"
+    },
+    "permissions": {
+      "approver": [
+        "approve_deployment",
+        "approve_spec_change"
+      ],
+      "deployer": [
+        "consume_authorization"
+      ],
+      "generator": [
+        "register_candidate"
+      ],
+      "kernel": [
+        "issue_decision",
+        "issue_authorization",
+        "attest_log"
+      ],
+      "runtime": [
+        "report_outcome"
+      ],
+      "specifier": [
+        "propose_spec_change"
+      ],
+      "verifier": [
+        "submit_evidence"
+      ]
+    },
+    "principals": {
+      "approver": "32787aa0f4e7110e692d7e7f993075b6e25e84f185e58fe4571d180b47d515c3",
+      "deployer": "98e5f61e0e9e3eedd10b8295415c27f780d04532bacf3c17d28da662ef2f8f90",
+      "generator": "6a3b486526a8c7613c48ac8d2594285137f7f2442152a45c988dc47a74afb483",
+      "kernel": "48b36252f0f19ebaabd7b0926e1912230a44f695b453a4ab4a86f7c0ea2581d6",
+      "runtime": "9007538f5497b5e04c31cf91f32af902d5cb921510aa0be04f31769719686c2a",
+      "specifier": "3a37662f7d81597a6fef49e769efc430de003126b2046744d0ed7375205dc248",
+      "verifier": "065be0b9d1e5eb477eb64c0922c009e8bc87374763e5ccc4b78a47e3e6f411a2"
+    },
+    "required_checks": [
+      "schema",
+      "rate_bounds",
+      "authentication"
+    ],
+    "ttl_seconds": 300,
+    "verification_baseline": "sha256:ffd7cc812153061155e55ffc4246989131ac2ff4175e288ffbac7b4a9e514e6e",
+    "version": "0.1"
+  },
+  "principal": "root",
+  "signature": "5d8c248f1f3215352ae5a04297121c84753001e33217690224dd867e8c170677d922dbf58ff613ea028bef83a833b5667971ea7cd524ffb71686ac942ea0400b"
+}
