@@ -15,9 +15,19 @@ temporary directory, as the run happens:
   transcript/NNNNN.req, .res    the exact request and response bytes of each exchange
   chain.json                    index of the above; status "complete" or "incomplete"
 
-Each file is written under a temporary name, fsynced and renamed, so a file
-that exists is whole. A preimage is written before its batch is posted, so a
-process that dies mid-run still leaves the preimages of everything it posted.
+Each file is written under a temporary name, fsynced and renamed, and then its
+directory is fsynced, so a file that exists is whole. If any of those steps
+fails the write raises, and the run stops: a preimage is written this way
+before its batch is posted, so a batch whose preimage could not be kept is
+never published.
+
+What that buys, and what it does not:
+  - process exit: every file written before the process dies is complete on
+    disk (TESTED by killing the process right after a post);
+  - host crash or power loss: kept only as far as the filesystem and disk
+    honour fsync, which this code cannot check (not tested). On a GitHub
+    runner the machine is discarded after the job anyway, so the evidence
+    outlives the job only through the artifact upload.
 No private key is ever written.
 """
 import hashlib, json, os, re, time, urllib.error, urllib.parse
@@ -54,11 +64,14 @@ class Evidence:
         path = self.root / rel
         need(not path.exists(), 'evidence file already written: ' + rel)
         tmp = path.with_name(path.name + '.part')
-        with open(tmp, 'xb') as f:
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
+        try:
+            with open(tmp, 'xb') as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, path)
+        except OSError as e:
+            raise Denied('evidence could not be written: %s (%s: %s)' % (rel, type(e).__name__, e)) from None
         self.sync(path.parent)
         return sha256(data)
 
@@ -72,23 +85,26 @@ class Evidence:
 
     def append_index(self, record):
         line = json.dumps(record, sort_keys=True, separators=(',', ':')).encode('ascii') + b'\n'
-        with open(self.root / 'transcript' / 'index.jsonl', 'ab') as f:
+        path = self.root / 'transcript' / 'index.jsonl'
+        created = not path.exists()
+        with open(path, 'ab') as f:
             f.write(line)
             f.flush()
             os.fsync(f.fileno())
+        if created:
+            self.sync(path.parent)
 
     @staticmethod
     def sync(directory):
+        """fsync a directory so a rename or new file in it is recorded. Failure is fatal."""
         try:
             fd = os.open(directory, os.O_RDONLY)
-        except OSError:
-            return
-        try:
-            os.fsync(fd)
-        except OSError:
-            pass
-        finally:
-            os.close(fd)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        except OSError as e:
+            raise Denied('evidence could not be made durable (%s: %s)' % (type(e).__name__, e)) from None
 
     # What the run hands over -------------------------------------------------
     def public_material(self, publisher_pem, root_public, local, cfg):

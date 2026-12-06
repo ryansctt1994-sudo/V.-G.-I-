@@ -7,7 +7,19 @@
 ARCHIVE_DIR is the unzipped artifact of a "Live Rekor test (publish)" run.
 check verifies the SHA-256 manifest and then everything below. seal (used by
 the workflow before upload) runs the same checks on an unsealed archive and
-then writes the manifest; it refuses an archive that is already sealed.
+only then writes the manifest, SHA256SUMS, which is the archive's only
+"verified" marker. If sealing fails at any point, no SHA256SUMS is left
+behind; SEAL-REFUSED.txt records why, and every other file stays as it was,
+for diagnosis. An archive holding SEAL-REFUSED.txt is always refused.
+
+Mandatory evidence is what the conclusions rest on: the signed tree head read
+before publishing, each preimage, body and Rekor entry (with its signed
+checkpoint), and the consistency proofs linking those signed heads. Every
+piece must verify, or the archive is refused. The transcript is
+supplementary: it accounts for every exchange, and any proof in it between
+two signed heads must verify, but a proof involving a tree head that no
+signed checkpoint in the archive authenticates is listed as unverified and
+nothing relies on it.
 
 What it checks, from the archive alone, with no network:
   - every file is a regular file with an expected name and size, and no file
@@ -46,10 +58,11 @@ FILE_LIMIT = 1 << 20
 TOTAL_LIMIT = 64 << 20
 FILE_COUNT = 20000
 PROOF_LIMIT = 64
+REFUSAL = 'SEAL-REFUSED.txt'
 TOP_FILES = ('preflight.json', 'served-public-key.txt', 'log-info.json', 'rekor.pem', 'pins.json', 'live-rekor-output.txt')
 EVIDENCE_DIRS = ('evidence', 'evidence/preimages', 'evidence/bodies', 'evidence/entries', 'evidence/consistency', 'evidence/transcript')
 NAME = re.compile(r'(preflight\.json|served-public-key\.txt|log-info\.json|rekor\.pem|pins\.json|live-rekor-output\.txt|SHA256SUMS'
-                  r'|evidence/(chain\.json|publisher\.pem|trust\.json)'
+                  r'|SEAL-REFUSED\.txt|evidence/(chain\.json|publisher\.pem|trust\.json)'
                   r'|evidence/(preimages|bodies|entries)/[0-9]{4}\.json'
                   r'|evidence/consistency/[1-9][0-9]{0,18}-[1-9][0-9]{0,18}\.json'
                   r'|evidence/transcript/(index\.jsonl|[0-9]{5}\.(req|res)))')
@@ -95,7 +108,7 @@ def strict_json(data, what):
         raise Refused(what + ': not UTF-8') from None
     try:
         return json.loads(text, object_pairs_hook=pairs, parse_constant=constant)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise Refused(what + ': not valid JSON') from None
 
 
@@ -326,6 +339,10 @@ def batch_root(items):
 # The checks -----------------------------------------------------------------
 def examine(files, log_key, require_manifest):
     report = {}
+    if REFUSAL in files:
+        reason = files[REFUSAL].decode('utf-8', 'replace').splitlines()[:1]
+        reason = reason[0].removeprefix('REFUSED: ') if reason else '(no reason recorded)'
+        raise Refused('the archive was refused when it was sealed: ' + reason)
     for name in TOP_FILES + ('evidence/chain.json', 'evidence/publisher.pem', 'evidence/trust.json', 'evidence/transcript/index.jsonl'):
         need(name in files, 'required file missing: ' + name)
     for name, data in files.items():
@@ -453,6 +470,8 @@ def examine(files, log_key, require_manifest):
     need(isinstance(links, list) and len(links) == len(expected), 'chain.json: consistency links do not cover every tree head')
     for link, (a, b) in zip(links, expected):
         what = 'consistency %d-%d' % (a[0], b[0])
+        # Mandatory: both ends are signed heads (the preflight's, or an entry's checkpoint).
+        need(log.heads.get(a[0]) == a[1] and log.heads.get(b[0]) == b[1], what + ': a tree head without a signed checkpoint')
         exact_keys(link, 'from to proof proof_sha256', what)
         need(link['from'] == {'size': a[0], 'root': a[1].hex()} and link['to'] == {'size': b[0], 'root': b[1].hex()}, what + ': unexpected link')
         need(link['proof'] == 'consistency/%d-%d.json' % (a[0], b[0]), what + ': unexpected file name')
@@ -480,7 +499,7 @@ def examine(files, log_key, require_manifest):
 def transcript(files, chain, log, bodies):
     index = files['evidence/transcript/index.jsonl'].decode('ascii', 'replace').splitlines()
     need(isinstance(chain.get('exchanges'), int) and len(index) == chain['exchanges'], 'transcript: wrong number of exchanges')
-    referenced, seen_entries, proofs_checked, proofs_unmatched = set(), set(), 0, 0
+    referenced, seen_entries, proofs_checked, unverified = set(), set(), 0, []
     pending = []
     for n, line in enumerate(index, 1):
         what = 'transcript %d' % n
@@ -520,7 +539,9 @@ def transcript(files, chain, log, bodies):
             consistent(a, b, log.heads[a], log.heads[b], response.get('hashes'), what)
             proofs_checked += 1
         else:
-            proofs_unmatched += 1
+            # Supplementary only: no signed checkpoint in the archive authenticates a head it names.
+            unverified.append({'exchange': int(what.split()[-1]), 'first_size': a, 'last_size': b,
+                               'unsigned': [s for s in (a, b) if s not in log.heads]})
     unreferenced = {n for n in files if n.startswith('evidence/transcript/') and n != 'evidence/transcript/index.jsonl'} - referenced
     need(not unreferenced, 'transcript files not in the index: %s' % sorted(unreferenced)[:5])
     for item_file in [n for n in files if n.startswith('evidence/entries/')]:
@@ -529,7 +550,71 @@ def transcript(files, chain, log, bodies):
     for proof_file in [n for n in files if n.startswith('evidence/consistency/')]:
         need(files[proof_file] in proof_responses, proof_file + ' is not a response recorded in the transcript')
     return {'exchanges': len(index), 'entry_responses': len(seen_entries), 'proofs_checked': proofs_checked,
-            'proofs_without_signed_heads': proofs_unmatched}
+            'supplementary_unverified': unverified}
+
+
+# Sealing --------------------------------------------------------------------
+def sync_dir(directory):
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def seal(archive, log_key):
+    """Check an unsealed archive; only if every check passes, write SHA256SUMS.
+
+    The manifest is written to SHA256SUMS.part and linked into place (never
+    over an existing file), then the archive is read back once more. If
+    anything fails after the link, SHA256SUMS is removed again, so a failed
+    seal never leaves a manifest behind.
+    """
+    archive = Path(archive)
+    files = inventory(archive)
+    report = examine(files, log_key, require_manifest=False)
+    manifest = manifest_text(files)
+    need(inventory(archive) == files, 'archive changed while it was checked')
+    target, part, created = archive / MANIFEST, archive / (MANIFEST + '.part'), False
+    try:
+        try:
+            fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            try:
+                need(os.write(fd, manifest) == len(manifest), 'short write of SHA256SUMS')
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            os.link(part, target)
+            created = True
+        finally:
+            if part.exists():
+                os.unlink(part)
+        sealed = inventory(archive)
+        need(sealed.get(MANIFEST) == manifest and check_manifest(sealed) == len(files)
+             and {n: d for n, d in sealed.items() if n != MANIFEST} == files, 'archive changed while it was sealed')
+        sync_dir(archive)
+    except BaseException:
+        if created:
+            os.unlink(target)
+        raise
+    return report
+
+
+def record_refusal(archive, reason):
+    """Leave the reason beside the unsealed evidence; never overwrite anything."""
+    try:
+        if not Path(archive).is_dir() or Path(archive).is_symlink() or os.path.lexists(Path(archive) / MANIFEST):
+            return  # never mark an archive that is already sealed
+        text = ('REFUSED: %s\n\nThis archive was not sealed. The other files are kept, unchanged, for diagnosis;\n'
+                'they are not verified evidence.\n' % reason).encode('utf-8', 'replace')
+        fd = os.open(Path(archive) / REFUSAL, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        try:
+            os.write(fd, text)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
 
 
 # Command line ---------------------------------------------------------------
@@ -541,10 +626,20 @@ def describe(report, mode):
         f' {report["consistency"]} consistency proof(s) link the starting tree head (size {report["start"]["size"]}) to every later head.',
         f'- Layer 2, what each hash commits to: every preimage hashes to its published value, is signed by the publisher key,'
         f' is a kernel-signed GIE batch under the root-signed trust config, and chains to the previous one.',
-        f'- Transcript: {t["exchanges"]} exchanges accounted for; {t["entry_responses"]} entry responses verified;'
-        f' {t["proofs_checked"]} in-run consistency proofs verified, {t["proofs_without_signed_heads"]} without signed heads in the archive.',
-        '- Not checked here: whether Rekor still serves these entries (fetch them by UUID), and who held the throwaway keys.',
+        f'- Mandatory evidence: all of the above verified; nothing mandatory is missing or unauthenticated.',
+        f'- Transcript (supplementary): {t["exchanges"]} exchanges accounted for; {t["entry_responses"]} entry responses verified;'
+        f' {t["proofs_checked"]} in-run consistency proofs between signed heads verified.',
     ]
+    unverified = t['supplementary_unverified']
+    if unverified:
+        shown = ', '.join('#%d (%d to %d; unsigned head %s)' % (u['exchange'], u['first_size'], u['last_size'],
+                                                              ' and '.join(map(str, u['unsigned']))) for u in unverified[:20])
+        more = '' if len(unverified) <= 20 else ', and %d more' % (len(unverified) - 20)
+        lines.append(f'- UNVERIFIED supplementary proofs, not relied on: {len(unverified)} in-run proof(s) name a tree head'
+                     f' that no signed checkpoint in the archive authenticates: {shown}{more}.')
+    else:
+        lines.append('- Unverified supplementary proofs: none.')
+    lines.append('- Not checked here: whether Rekor still serves these entries (fetch them by UUID), and who held the throwaway keys.')
     return '\n'.join(lines)
 
 
@@ -559,28 +654,29 @@ def main(argv=None):
             log_key = p256(args.log_key.read_bytes(), str(args.log_key))
         else:
             log_key = serialization.load_der_public_key(base64.b64decode(SIGSTORE_REKOR_KEY_B64, validate=True))
-        files = inventory(args.archive)
-        report = examine(files, log_key, require_manifest=(args.mode == 'check'))
         if args.mode == 'seal':
-            target = args.archive / MANIFEST
-            with open(target, 'xb') as f:
-                f.write(manifest_text(files))
-            sealed = inventory(args.archive)
-            check_manifest(sealed)
-            need({n: d for n, d in sealed.items() if n != MANIFEST} == files, 'archive changed while it was sealed')
-    except Refused as e:
-        print('REFUSED: ' + str(e))
-        return 1
+            report = seal(args.archive, log_key)
+        else:
+            report = examine(inventory(args.archive), log_key, require_manifest=True)
     except Exception as e:
-        print('REFUSED: unexpected %s: %s' % (type(e).__name__, e))
+        reason = str(e) if isinstance(e, Refused) else 'unexpected %s: %s' % (type(e).__name__, e)
+        print('REFUSED: ' + reason)
+        if args.mode == 'seal':
+            record_refusal(args.archive, reason)
+            summarize('### Evidence NOT sealed\n\nREFUSED: %s\n\nThe unsealed files were still uploaded, for diagnosis.\n' % reason)
         return 1
     text = describe(report, args.mode)
     print(text)
-    summary = os.environ.get('GITHUB_STEP_SUMMARY')
-    if args.mode == 'seal' and summary:
-        with open(summary, 'a', encoding='utf-8') as f:
-            f.write('### Evidence sealed\n\n' + text.split('\n', 1)[1] + '\n')
+    if args.mode == 'seal':
+        summarize('### Evidence sealed\n\n' + text.split('\n', 1)[1] + '\n')
     return 0
+
+
+def summarize(text):
+    summary = os.environ.get('GITHUB_STEP_SUMMARY')
+    if summary:
+        with open(summary, 'a', encoding='utf-8') as f:
+            f.write(text)
 
 
 if __name__ == '__main__':

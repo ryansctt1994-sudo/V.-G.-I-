@@ -4,7 +4,8 @@ The harness runs in a child process, as in the workflow, so these tests see
 only what survived that process. The verifier is the standalone
 evidence/verify_live_rekor.py, run both in-process and with python -I.
 """
-import base64, contextlib, hashlib, importlib.util, io, json, os, re, shutil, subprocess, sys, tempfile, unittest
+import base64, contextlib, hashlib, importlib.util, io, json, os, re, shutil, subprocess, sys, tempfile, unittest, zipfile
+from unittest import mock
 from pathlib import Path
 from cryptography.hazmat.primitives import serialization
 
@@ -15,6 +16,11 @@ WORKFLOW = ROOT / '.github' / 'workflows' / 'gie-live-rekor.yml'
 spec = importlib.util.spec_from_file_location('verify_live_rekor', VERIFIER)
 vl = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(vl)
+spec = importlib.util.spec_from_file_location('evidence_pr', ROOT / '.github' / 'scripts' / 'evidence_pr.py')
+epr = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(epr)
+# In-process seals must not write into a CI job's own step summary.
+os.environ.pop('GITHUB_STEP_SUMMARY', None)
 
 from gie.kernel import Denied
 from gie.live_evidence import Evidence
@@ -184,7 +190,11 @@ class LiveEvidence(unittest.TestCase):
         self.refused(self.archive, 'never sealed')
 
     def test_seal_refuses_a_sealed_archive(self):
-        self.refused(self.copy(), 'already sealed', mode='seal')
+        d = self.copy()
+        before = vl.inventory(d)
+        self.refused(d, 'already sealed', mode='seal')
+        self.assertEqual(vl.inventory(d), before)   # no refusal marker, nothing changed
+        self.assertFalse((d / vl.REFUSAL).exists())
 
     def test_seal_refuses_missing_evidence_and_writes_no_manifest(self):
         for rel in ('evidence/bodies/0003.json', 'evidence/entries/0005.json', 'evidence/preimages/0001.json',
@@ -327,6 +337,290 @@ class LiveEvidence(unittest.TestCase):
         self.assertIn('not the pinned Rekor log key', out)
 
 
+    # F01: mandatory proofs versus the supplementary transcript ----------------
+    def unsealed(self):
+        d = Path(tempfile.mkdtemp(dir=self.base)) / 'a'
+        shutil.copytree(self.archive, d)
+        return d
+
+    def add_exchange(self, archive, path, response):
+        """Append one GET exchange to the transcript, as the harness would record it."""
+        ev = archive / 'evidence'
+        index = ev / 'transcript' / 'index.jsonl'
+        n = len(index.read_text().splitlines()) + 1
+        name = 'transcript/%05d.res' % n
+        (ev / name).write_bytes(response)
+        row = {'method': 'GET', 'n': n, 'path': path, 'request': None, 'request_sha256': None, 'response': name,
+               'response_sha256': hashlib.sha256(response).hexdigest(), 'status': 200, 'time': 1}
+        with open(index, 'a') as f:
+            f.write(json.dumps(row, sort_keys=True, separators=(',', ':')) + '\n')
+        chain = self.chain(archive)
+        chain['exchanges'] = n
+        self.rewrite_chain(archive, chain)
+        return n
+
+    def test_seal_report_separates_mandatory_and_supplementary(self):
+        code, out = verify('check', self.sealed, self.key)
+        self.assertEqual(code, 0, out)
+        self.assertIn('Mandatory evidence: all of the above verified; nothing mandatory is missing or unauthenticated.', out)
+        self.assertIn('Transcript (supplementary)', out)
+        self.assertIn('Unverified supplementary proofs: none.', out)
+
+    def test_unauthenticated_supplementary_proof_is_listed_not_relied_on(self):
+        d = self.unsealed()
+        tree_id = json.loads((d / 'pins.json').read_text())['origin'].rsplit(' - ', 1)[1]
+        n = self.add_exchange(d, '/api/v1/log/proof?firstSize=21&lastSize=71&treeID=' + tree_id,
+                              json.dumps({'hashes': ['00' * 32], 'rootHash': '11' * 32}).encode())
+        code, out = verify('seal', d, self.key)
+        self.assertEqual(code, 0, out)
+        self.assertIn('UNVERIFIED supplementary proofs, not relied on', out)
+        self.assertIn('#%d (21 to 71; unsigned head 21)' % n, out)
+        code, out = verify('check', d, self.key)
+        self.assertEqual(code, 0, out)
+        self.assertIn('UNVERIFIED', out)
+
+    def test_tampered_supplementary_proof_between_signed_heads_is_refused(self):
+        d = self.unsealed()
+        ev = d / 'evidence'
+        index = (ev / 'transcript' / 'index.jsonl').read_text().splitlines()
+        kept = {p.read_bytes() for p in (ev / 'consistency').iterdir()}
+        for i, line in enumerate(index):
+            row = json.loads(line)
+            if '/log/proof?' in row['path'] and (ev / row['response']).read_bytes() not in kept:
+                break
+        else:
+            self.fail('no supplementary proof in the transcript')
+        proof = json.loads((ev / row['response']).read_bytes())
+        self.assertTrue(proof['hashes'])
+        proof['hashes'][0] = '00' * 32
+        data = json.dumps(proof).encode()
+        (ev / row['response']).write_bytes(data)
+        row['response_sha256'] = hashlib.sha256(data).hexdigest()
+        index[i] = json.dumps(row, sort_keys=True, separators=(',', ':'))
+        (ev / 'transcript' / 'index.jsonl').write_text('\n'.join(index) + '\n')
+        self.refused(d, 'transcript %d: tree heads are not consistent' % row['n'], mode='seal')
+        self.assertFalse((d / 'SHA256SUMS').exists())
+
+    def test_starting_head_must_be_signed(self):
+        for change, reason in (
+                (lambda info: info.pop('signedTreeHead'), 'log-info.json signed tree head: not a signed note'),
+                (lambda info: info.update(signedTreeHead=info['signedTreeHead'].rsplit('\n\n', 1)[0] + '\n\n'),
+                 'carries no signature from the pinned log key'),
+                (lambda info: info.update(signedTreeHead=info['signedTreeHead'].replace(
+                    info['signedTreeHead'].splitlines()[2], base64.b64encode(b'\x00' * 32).decode(), 1)),
+                 'checkpoint signature does not verify')):
+            with self.subTest(reason=reason):
+                d = self.unsealed()
+                info = json.loads((d / 'log-info.json').read_text())
+                change(info)
+                (d / 'log-info.json').write_text(json.dumps(info))
+                self.refused(d, reason, mode='seal')
+                self.assertFalse((d / 'SHA256SUMS').exists())
+
+    def test_every_kept_entry_needs_its_signed_checkpoint(self):
+        for change, reason in ((lambda p: p.pop('checkpoint'), 'inclusion proof'),
+                               (lambda p: p.update(checkpoint=p['checkpoint'].rsplit('\n\n', 1)[0] + '\n\n'),
+                                'carries no signature from the pinned log key')):
+            with self.subTest(reason=reason):
+                d = self.copy()
+                p = d / 'evidence' / 'entries' / '0002.json'
+                top = json.loads(p.read_bytes())
+                (uid, e), = top.items()
+                change(e['verification']['inclusionProof'])
+                p.write_bytes(json.dumps(top).encode())
+                self.rehash(d, 'entries/0002.json')
+                self.refused(d, reason)
+
+    def test_mandatory_consistency_links_only_join_signed_heads(self):
+        # A link between heads that no signed checkpoint vouches for is refused,
+        # even when the proof itself is internally consistent.
+        d = self.copy()
+        chain = self.chain(d)
+        chain['consistency'][0]['to'] = {'size': 70, 'root': '22' * 32}
+        self.rewrite_chain(d, chain)
+        self.reseal(d)
+        self.refused(d, 'consistency 20-71: unexpected link')
+        # Defence in depth: if an entry's head were ever accepted without its
+        # signed checkpoint being recorded, the mandatory link check refuses.
+        real = vl.Log.entry
+        def entry(log, raw, what, uid=None):
+            result = real(log, raw, what, uid)
+            if what == 'item 1 entry':
+                log.heads.pop(71)
+            return result
+        with mock.patch.object(vl.Log, 'entry', entry):
+            self.refused(self.sealed, 'consistency 20-71: a tree head without a signed checkpoint')
+
+    def test_trust_anchor_is_chosen_by_the_checker_not_the_archive(self):
+        from cryptography.hazmat.primitives.asymmetric import ec
+        d = self.copy()
+        attacker = ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+        (d / 'rekor.pem').write_bytes(attacker)
+        (d / 'served-public-key.txt').write_bytes(attacker)
+        self.reseal(d)
+        self.refused(d, 'rekor.pem is not the pinned Rekor log key')
+        self.assertNotIn('served-public-key', re.sub(r'#.*|""".*?"""', '', VERIFIER.read_text(), flags=re.S).replace(
+            "'served-public-key.txt'", '').replace('served-public-key\\\\.txt', ''))
+
+    # F03: the seal is written last, and only after every check ----------------
+    def seal_fails(self, reason, **patches):
+        d = self.unsealed()
+        before = vl.inventory(d)
+        with contextlib.ExitStack() as stack:
+            for name, value in patches.items():
+                owner, attr = (vl.os, name[3:]) if name.startswith('os_') else (vl, name)
+                stack.enter_context(mock.patch.object(owner, attr, value))
+            code, out = verify('seal', d, self.key)
+        self.assertEqual(code, 1, out)
+        self.assertIn(reason, out)
+        self.assertFalse(os.path.lexists(d / 'SHA256SUMS'))
+        self.assertFalse(os.path.lexists(d / 'SHA256SUMS.part'))
+        after = vl.inventory(d)
+        self.assertIn(reason, after.pop(vl.REFUSAL).decode())
+        self.assertEqual(after, before)
+        self.refused(d, 'refused when it was sealed')
+        return d
+
+    def test_seal_fails_if_the_archive_changes_while_checked(self):
+        real, calls = vl.inventory, [0]
+        def inventory(root):
+            calls[0] += 1
+            files = real(root)
+            if calls[0] == 2:
+                files = dict(files, **{'evidence/trust.json': files['evidence/trust.json'] + b' '})
+            return files
+        self.seal_fails('archive changed while it was checked', inventory=inventory)
+
+    def test_seal_fails_if_the_manifest_cannot_be_linked(self):
+        self.seal_fails('injected link failure', os_link=mock.Mock(side_effect=OSError(5, 'injected link failure')))
+
+    def test_seal_removes_the_manifest_if_the_recheck_fails(self):
+        self.seal_fails('recheck failed', check_manifest=mock.Mock(side_effect=vl.Refused('recheck failed')))
+
+    def test_seal_removes_the_manifest_if_the_folder_cannot_be_synced(self):
+        self.seal_fails('injected sync failure', sync_dir=mock.Mock(side_effect=OSError(5, 'injected sync failure')))
+
+    def test_leftover_partial_manifest_is_refused(self):
+        d = self.unsealed()
+        (d / 'SHA256SUMS.part').write_bytes(b'')
+        self.refused(d, 'unexpected file in the archive: SHA256SUMS.part', mode='seal')
+        self.assertFalse((d / 'SHA256SUMS').exists())
+
+    def test_refusal_marker_cannot_be_sealed_over_or_checked(self):
+        d = self.copy()
+        (d / vl.REFUSAL).write_text('REFUSED: something\n')
+        self.reseal(d)  # even with a manifest that lists the marker
+        self.refused(d, 'refused when it was sealed: something')
+
+    # Boundaries ---------------------------------------------------------------
+    def test_names_the_archive_may_hold(self):
+        ok = ('evidence/consistency/20-71.json', 'evidence/transcript/00001.req', 'evidence/transcript/99999.res',
+              'evidence/preimages/0001.json', 'SEAL-REFUSED.txt', 'SHA256SUMS')
+        bad = ('evidence/consistency/0-1.json', 'evidence/consistency/20-71.json.part', 'evidence/transcript/1.req',
+               'evidence/transcript/00001.exe', 'evidence/preimages/1.json', 'evidence/preimages/00001.json',
+               'SHA256SUMS.part', 'evidence/../pins.json', '/pins.json', 'evidence/chain.json/x', 'Evidence/chain.json')
+        for name in ok:
+            self.assertIsNotNone(vl.NAME.fullmatch(name), name)
+        for name in bad:
+            self.assertIsNone(vl.NAME.fullmatch(name), name)
+
+    def test_size_and_count_limits(self):
+        d = Path(tempfile.mkdtemp(dir=self.base))
+        (d / 'pins.json').write_bytes(b'x' * vl.FILE_LIMIT)
+        self.assertEqual(len(vl.inventory(d)['pins.json']), vl.FILE_LIMIT)
+        (d / 'pins.json').write_bytes(b'x' * (vl.FILE_LIMIT + 1))
+        with self.assertRaisesRegex(vl.Refused, 'file too large'):
+            vl.inventory(d)
+        (d / 'pins.json').write_bytes(b'x' * 10)
+        (d / 'rekor.pem').write_bytes(b'x' * 10)
+        with mock.patch.object(vl, 'TOTAL_LIMIT', 19), self.assertRaisesRegex(vl.Refused, 'archive too large'):
+            vl.inventory(d)
+        with mock.patch.object(vl, 'TOTAL_LIMIT', 20):
+            self.assertEqual(len(vl.inventory(d)), 2)
+        with mock.patch.object(vl, 'FILE_COUNT', 1), self.assertRaisesRegex(vl.Refused, 'archive too large'):
+            vl.inventory(d)
+        with mock.patch.object(vl, 'FILE_COUNT', 2):
+            self.assertEqual(len(vl.inventory(d)), 2)
+
+    def test_parser_boundaries(self):
+        for data, reason in ((b'[' * 200000 + b']' * 200000, 'not valid JSON'), (b'\xff\xfe{}', 'not UTF-8'),
+                             (b'{"a": NaN}', 'non-finite number'), (b'{"a": 1, "a": 1}', 'duplicate JSON key'),
+                             (b'{"a": 1} x', 'not valid JSON'), (b'', 'not valid JSON')):
+            with self.subTest(data=data[:12]):
+                with self.assertRaisesRegex(vl.Refused, reason):
+                    vl.strict_json(data, 'x')
+        with self.assertRaisesRegex(vl.Refused, 'malformed line'):
+            vl.check_manifest({'SHA256SUMS': b'%s ./pins.json\n' % (b'0' * 64), 'pins.json': b''})
+        with self.assertRaisesRegex(vl.Refused, 'repeated or self-listed'):
+            vl.check_manifest({'SHA256SUMS': b'%s  SHA256SUMS\n' % (b'0' * 64)})
+        with self.assertRaisesRegex(vl.Refused, 'malformed line'):
+            vl.check_manifest({'SHA256SUMS': b'%s  ../pins.json x\n' % (b'0' * 64)})
+
+    def test_proof_lengths_are_bounded(self):
+        with self.assertRaisesRegex(vl.Refused, 'invalid inclusion proof'):
+            vl.inclusion_root(vl.leaf(b'x'), 0, 2, ['00' * 32] * (vl.PROOF_LIMIT + 1), 't')
+        with self.assertRaisesRegex(vl.Refused, 'invalid consistency proof'):
+            vl.consistent(1, 2, b'\0' * 32, b'\0' * 32, ['00' * 32] * (vl.PROOF_LIMIT + 1), 't')
+
+    # F04: the preservation path, end to end -----------------------------------
+    def test_preservation_end_to_end(self):
+        d = Path(tempfile.mkdtemp(dir=self.base))
+        zpath = d / 'artifact.zip'
+        with zipfile.ZipFile(zpath, 'w', zipfile.ZIP_DEFLATED) as z:
+            for name in files_of(self.sealed):
+                z.write(self.sealed / name, name)
+        digest = hashlib.sha256(zpath.read_bytes()).hexdigest()
+        manifest = hashlib.sha256((self.sealed / 'SHA256SUMS').read_bytes()).hexdigest()
+        quiet = lambda argv: contextlib.redirect_stdout(io.StringIO())
+        # Read-only job: unpack as data, then verify what GitHub stored.
+        with quiet(None):
+            self.assertEqual(epr.main(['extract', str(zpath), str(d / 'unpacked'), '--digest', 'sha256:' + digest,
+                                       '--manifest-sha256', manifest]), 0)
+        self.assertEqual(vl.inventory(d / 'unpacked'), vl.inventory(self.sealed))
+        code, out = verify('check', d / 'unpacked', self.key)
+        self.assertEqual(code, 0, out)
+        # Write job: stage into a checkout, then only those two files may be added.
+        repo = d / 'repo'
+        git = lambda *a: subprocess.run(['git', '-C', str(repo), *a], check=True, capture_output=True)
+        subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+        (repo / 'README.md').write_text('x\n')
+        git('add', 'README.md')
+        git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'init')
+        args = ['stage', str(zpath), str(repo), '--digest', digest, '--manifest-sha256', manifest, '--run-id', '47647288080',
+                '--attempt', '2', '--artifact-id', '5000', '--repository', 'o/r', '--commit', 'a' * 40,
+                '--server-url', 'https://github.com', '--verifier', str(VERIFIER), '--body', str(d / 'body.md')]
+        with quiet(None):
+            self.assertEqual(epr.main(args), 0)
+        run = repo / 'evidence' / 'runs' / '47647288080-2'
+        self.assertEqual((run / 'live-rekor-47647288080-2.zip').read_bytes(), zpath.read_bytes())
+        prov = json.loads((run / 'PROVENANCE.json').read_text())
+        self.assertEqual(prov['artifact']['sha256'], digest)
+        self.assertEqual(prov['manifest_sha256'], manifest)
+        self.assertEqual(prov['checked_by']['verifier_sha256'], hashlib.sha256(VERIFIER.read_bytes()).hexdigest())
+        self.assertNotIn(b'PRIVATE KEY', (run / 'PROVENANCE.json').read_bytes())
+        git('add', '--', 'evidence/runs/47647288080-2')
+        with quiet(None):
+            self.assertEqual(epr.main(['check-tree', str(repo), 'evidence/runs/47647288080-2', '--digest', digest]), 0)
+        # A second change anywhere else is refused.
+        (repo / 'README.md').write_text('changed\n')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(epr.main(['check-tree', str(repo), 'evidence/runs/47647288080-2', '--digest', digest]), 1)
+        self.assertIn('changes outside the evidence files', out.getvalue())
+        # And an unsealed archive is never staged: extract refuses it.
+        zbad = d / 'unsealed.zip'
+        with zipfile.ZipFile(zbad, 'w') as z:
+            for name in files_of(self.archive):
+                z.write(self.archive / name, name)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(epr.main(['extract', str(zbad), str(d / 'u2'), '--digest', hashlib.sha256(zbad.read_bytes()).hexdigest(),
+                                       '--manifest-sha256', manifest]), 1)
+        self.assertIn('never sealed', out.getvalue())
+        self.assertFalse((d / 'u2').exists())
+
+
 class Failures(unittest.TestCase):
     """What a run that dies keeps, and that it is never sealed."""
     def setUp(self):
@@ -367,6 +661,45 @@ class Failures(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             self.assertEqual(vl.main(['seal', str(archive), '--log-key', str(self.base / 'fixture-log-key.pem')]), 1)
         self.assertIn('did not finish', out.getvalue())
+        self.assertFalse((archive / 'SHA256SUMS').exists())
+
+    def test_preimage_that_cannot_be_made_durable_stops_publication(self):
+        code, archive, log = child(self.base, 'fsync-fail-preimage', 2)
+        self.assertEqual(code, 1, log[-2000:])
+        self.assertIn('evidence could not be made durable', log)
+        ev = archive / 'evidence'
+        index = [json.loads(l) for l in (ev / 'transcript' / 'index.jsonl').read_text().splitlines()]
+        self.assertEqual(sum(1 for r in index if r['method'] == 'POST'), 1)   # batch 2 was never posted
+        self.assertEqual(len(list((ev / 'transcript').glob('*.req'))), 1)
+        chain = json.loads((ev / 'chain.json').read_text())
+        self.assertEqual(chain['status'], 'incomplete')
+        self.assertIn('durable', chain['error'])
+        self.assertEqual([i['seq'] for i in chain['items']], [1])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(vl.main(['seal', str(archive), '--log-key', str(self.base / 'fixture-log-key.pem')]), 1)
+        self.assertIn('did not finish', out.getvalue())
+        self.assertFalse((archive / 'SHA256SUMS').exists())
+        self.assertTrue((archive / vl.REFUSAL).exists())
+
+    def test_crash_after_rekor_accepts_keeps_what_was_posted(self):
+        # The process dies after Rekor accepted post 3 but before its response
+        # or receipt was saved: the posted bytes and their preimages survive.
+        code, archive, log = child(self.base, 'kill-after-post', 3)
+        self.assertEqual(code, 9, log[-2000:])
+        ev = archive / 'evidence'
+        posted = sorted((ev / 'transcript').glob('*.req'))
+        self.assertEqual(len(posted), 3)
+        index = [json.loads(l) for l in (ev / 'transcript' / 'index.jsonl').read_text().splitlines()]
+        self.assertEqual(sum(1 for r in index if r['method'] == 'POST'), 2)      # no receipt for post 3
+        self.assertFalse(posted[-1].with_suffix('.res').exists())
+        self.assertFalse((ev / 'chain.json').exists())
+        # The exact bytes sent are kept, and the kept preimage recomputes their hash.
+        third = json.loads(posted[-1].read_bytes())
+        self.assertEqual(third['spec']['data']['hash']['value'], hashlib.sha256((ev / 'preimages' / '0003.json').read_bytes()).hexdigest())
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(vl.main(['seal', str(archive), '--log-key', str(self.base / 'fixture-log-key.pem')]), 1)
         self.assertFalse((archive / 'SHA256SUMS').exists())
 
     def test_harness_requires_a_new_evidence_directory(self):
@@ -420,10 +753,99 @@ class Workflow(unittest.TestCase):
         self.assertIn('python -I evidence/verify_live_rekor.py seal "$RUNNER_TEMP/live-rekor"', seal)
         self.assertNotIn('continue-on-error', self.text)
 
-    def test_no_write_permissions(self):
+    def job(self, name):
+        m = re.search(r'\n  ' + re.escape(name) + r':\n(.*?)(?=\n  [a-z][a-z-]*:\n|\Z)', self.text, re.S)
+        self.assertIsNotNone(m, name)
+        return m.group(1)
+
+    def permissions(self, job):
+        m = re.search(r'\n    permissions:\n((?:      \S.*\n)+)', job)
+        return dict(l.strip().split(': ') for l in m.group(1).splitlines()) if m else None
+
+    def test_write_access_only_in_the_preservation_job(self):
         self.assertRegex(self.text, r'\npermissions:\n  contents: read\n')
-        self.assertNotIn('write', re.sub(r'#.*', '', self.text))
+        jobs = re.findall(r'\n  ([a-z][a-z-]*):\n    name:', self.text)
+        self.assertEqual(jobs, ['live-rekor', 'evidence-check', 'evidence-pr'])
+        self.assertIsNone(self.permissions(self.job('live-rekor')))     # the workflow default: contents read
+        self.assertEqual(self.permissions(self.job('evidence-check')), {'actions': 'read', 'contents': 'read'})
+        self.assertEqual(self.permissions(self.job('evidence-pr')),
+                         {'actions': 'read', 'contents': 'write', 'pull-requests': 'write'})
+        code = re.sub(r'#.*', '', self.text)
+        self.assertEqual(len(re.findall(r'\bwrite\b', code)), 2)
         self.assertNotIn('secrets.', self.text)
+        self.assertNotIn('workflows:', code)
+        self.assertNotIn('id-token', code)
+
+    def test_every_action_is_pinned_to_a_commit(self):
+        uses = re.findall(r'uses: (\S+)', self.text)
+        self.assertTrue(uses)
+        for u in uses:
+            self.assertRegex(u, r'^actions/[a-z-]+@[0-9a-f]{40}$')
+        self.assertEqual(len(re.findall(r'persist-credentials: false', self.text)), len(re.findall(r'actions/checkout@', self.text)))
+        for name in ('live-rekor', 'evidence-check', 'evidence-pr'):
+            self.assertRegex(self.job(name), r'\n    timeout-minutes: [0-9]+\n')
+
+    def test_nothing_merges_approves_or_touches_workflows(self):
+        code = re.sub(r'#.*', '', self.text).lower().replace('.github/scripts/', '')
+        for word in ('/merge', 'pr merge', 'merge_method', 'auto_merge', 'automerge', 'approve', '/reviews', '--force',
+                     '+head', 'workflow_run', 'pull_request_target', 'git checkout', 'git rm', 'git mv', '.github/'):
+            self.assertFalse(word in code, word)
+        pr = self.job('evidence-pr')
+        self.assertEqual(re.findall(r'git -C base add -- (\S+)', pr), ['"evidence/runs/$RUN"'])
+        self.assertIn('push --quiet origin "HEAD:refs/heads/$branch"', pr)
+        self.assertNotIn('git push --force', pr)
+
+    def test_preservation_runs_only_after_a_sealed_publish_on_the_default_branch(self):
+        live = self.job('live-rekor')
+        self.assertIn("sealed: ${{ steps.seal.outputs.sealed }}", live)
+        seal = self.step('Check and seal the evidence')
+        lines = [l.strip() for l in seal.splitlines()]
+        # sealed=true is written last, and only after the verifier succeeded (bash -e).
+        self.assertEqual(lines[-1], 'echo "sealed=true" >> "$GITHUB_OUTPUT"')
+        self.assertLess(lines.index('python -I evidence/verify_live_rekor.py seal "$RUNNER_TEMP/live-rekor"'), len(lines) - 1)
+        self.assertRegex(self.text, r'\ndefaults:\n  run:\n    shell: bash\n')
+        check = self.job('evidence-check')
+        self.assertIn("if: needs.live-rekor.outputs.sealed == 'true' && github.ref == format('refs/heads/{0}', "
+                      "github.event.repository.default_branch)", check)
+        pr = self.job('evidence-pr')
+        self.assertIn('needs: [live-rekor, evidence-check]', pr)
+        self.assertIn("if: needs.live-rekor.outputs.sealed == 'true' && needs.evidence-check.result == 'success'", pr)
+
+    def test_check_job_verifies_the_stored_copy_with_the_runs_own_verifier(self):
+        check = self.job('evidence-check')
+        self.assertIn('ref: ${{ github.sha }}', check)
+        steps = re.findall(r'\n      - name: (.*)', check)
+        self.assertEqual(steps[3:6], ['Download the uploaded artifact', "Unpack it and check its SHA-256s",
+                                      'Verify the downloaded evidence'])
+        self.assertIn('evidence_pr.py extract "$RUNNER_TEMP/download/artifact.zip" "$RUNNER_TEMP/unpacked"', check)
+        self.assertIn('--digest "$ARTIFACT_DIGEST" --manifest-sha256 "$MANIFEST_SHA256"', check)
+        self.assertIn('python -I evidence/verify_live_rekor.py check "$RUNNER_TEMP/unpacked"', check)
+        self.assertNotIn('--log-key', check)          # the verifier's own pinned Sigstore key
+        self.assertNotIn('contents: write', check)
+
+    def test_write_job_installs_and_runs_nothing_from_the_archive(self):
+        pr = self.job('evidence-pr')
+        self.assertNotIn('setup-python', pr)
+        self.assertNotIn('pip', pr)
+        self.assertNotIn('extract', pr)
+        self.assertNotIn('verify_live_rekor.py check', pr)
+        self.assertEqual(re.findall(r'python3 -I (\S+)', pr), ['src/.github/scripts/evidence_pr.py'] * 3 + ['-c'])
+        self.assertIn('--digest "$ZIP_SHA256"', pr)
+        self.assertIn('check-tree base "evidence/runs/$RUN" --digest "$ZIP_SHA256"', pr)
+        self.assertIn('core.hooksPath=/dev/null', pr)
+        self.assertIn('ref: ${{ github.event.repository.default_branch }}', pr)
+        # The token reaches git only for the push, and the PR call deletes the branch if it fails.
+        self.assertEqual(pr.count('GIT_CONFIG_VALUE_0'), 1)
+        self.assertIn('gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$branch"', pr)
+
+    def test_failures_are_reported(self):
+        for name in ('evidence-check', 'evidence-pr'):
+            job = self.job(name)
+            m = re.search(r'- name: Report that the evidence was not preserved\n        if: failure\(\)\n(.*)', job, re.S)
+            self.assertIsNotNone(m, name)
+            self.assertIn('Evidence NOT preserved', m.group(1))
+            self.assertIn('::error::', m.group(1))
+        self.assertNotIn('continue-on-error', self.text)
 
     def test_verifier_pins_the_same_key_as_the_workflow(self):
         key = re.search(r'REKOR_PUBLIC_KEY_B64: (\S+)', self.text).group(1)

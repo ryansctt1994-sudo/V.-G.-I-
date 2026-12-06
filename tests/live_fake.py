@@ -7,9 +7,9 @@ Run as a script, it plays the workflow: it writes the preflight's files into
 an archive directory, runs gie.live_rekor04 against this fake in this
 process, and exits. Tests then inspect what survived the process.
 
-    python tests/live_fake.py ARCHIVE_DIR [ok | raise-after-post N | kill-after-post N]
+    python tests/live_fake.py ARCHIVE_DIR [ok | raise-after-post N | kill-after-post N | fsync-fail-preimage N]
 """
-import contextlib, io, json, os, sys, time, urllib.error, urllib.parse
+import contextlib, errno, io, json, os, stat, sys, time, urllib.error, urllib.parse
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -162,6 +162,17 @@ def play(archive, mode='ok', count=0, fake=None):
             if n == count:
                 raise RuntimeError('simulated failure after Rekor accepted post %d' % n)
         fake.on_post = on_post
+    elif mode == 'fsync-fail-preimage':
+        # The disk refuses to make the count-th preimage durable (its directory fsync fails).
+        real, target, seen = os.fsync, archive / 'evidence' / 'preimages', [0]
+        def fsync(fd):
+            st = os.fstat(fd)
+            if stat.S_ISDIR(st.st_mode) and target.exists() and os.path.samestat(st, os.stat(target)):
+                seen[0] += 1
+                if seen[0] == count:
+                    raise OSError(errno.EIO, 'injected fsync failure')
+            return real(fd)
+        os.fsync = fsync
     elif mode == 'kill-after-post':
         def on_post(n):
             if n == count:
