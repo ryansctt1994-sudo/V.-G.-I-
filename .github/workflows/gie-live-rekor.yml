@@ -14,6 +14,26 @@ name: GIE live Rekor test
 # hashedrekord entries. Each entry holds only a SHA-256 hash of a kernel
 # checkpoint, an ECDSA signature over it, and the throwaway public key.
 # No repository secrets are used. Entries on the public log cannot be removed.
+#
+# A publish run also keeps the evidence an outsider needs to check those
+# entries without trusting this run: the exact bytes behind each hash, the
+# bodies sent to Rekor, Rekor's responses, consistency proofs and the public
+# keys (evidence/README.md). Before upload, evidence/verify_live_rekor.py
+# checks all of it offline and writes a SHA-256 manifest; the run fails if
+# anything is missing or does not verify. No private key is kept.
+#
+# After a publish run whose evidence sealed, two more jobs keep a copy past
+# GitHub's 90-day artifact limit, but only for runs started from the default
+# branch, so the verifier that checks the copy is the reviewed one:
+#   evidence-check (read-only) downloads the uploaded artifact, checks its
+#     SHA-256 against the upload, unpacks it as data and verifies it again.
+#   evidence-pr (the only job that can write) downloads it again, checks the
+#     same SHA-256, and opens a pull request that adds only the zip, byte for
+#     byte, and PROVENANCE.json under evidence/runs/<run>-<attempt>/.
+# Nothing here merges or approves. Merging the pull request is a person's
+# decision. Opening it needs the repository setting "Allow GitHub Actions to
+# create and approve pull requests" (Settings > Actions > General); with it
+# off, evidence-pr fails, deletes its branch and says so.
 
 on:
   workflow_dispatch:
@@ -41,6 +61,11 @@ jobs:
     name: ${{ inputs.publish && 'Live Rekor test (publish)' || 'Live Rekor test (dry run)' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      sealed: ${{ steps.seal.outputs.sealed }}
+      manifest_sha256: ${{ steps.seal.outputs.manifest_sha256 }}
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
     env:
       PYTHONDONTWRITEBYTECODE: "1"
       PYTHONUNBUFFERED: "1"
@@ -50,6 +75,7 @@ jobs:
       # The log ID is the SHA-256 of this key in DER form.
       REKOR_LOG_ID: c0d23d6ad406973f9559f3ba2d1ca01f84147d8ffc5b8445c224f98b9591801d
       REKOR_PUBLIC_KEY_B64: MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE2G2Y+2tabdTV5BcGiBIx0a9fAFwrkBbmLSGtks4L3qX6yYY0zufBnhC8Ur/iy55GhWP/9A/bY2LhC30M9+RYtw==
+      REKOR_KEY_SOURCE: "Sigstore trusted_root.json (tuf-repo-cdn.sigstore.dev), tlog entry for https://rekor.sigstore.dev, as bundled in sigstore-python at commit c98a5c4"
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,23 +100,196 @@ jobs:
         env:
           ORIGIN: ${{ steps.pins.outputs.origin }}
           SIGNER: ${{ steps.pins.outputs.signer }}
+          START_SIZE: ${{ steps.pins.outputs.tree_size }}
+          START_ROOT: ${{ steps.pins.outputs.root }}
         run: |
           python -W ignore::ResourceWarning -m gie.live_rekor04 \
             --log-key "$RUNNER_TEMP/live-rekor/rekor.pem" \
-            --origin "$ORIGIN" --signer "$SIGNER" --publish 2>&1 \
+            --origin "$ORIGIN" --signer "$SIGNER" --publish \
+            --evidence "$RUNNER_TEMP/live-rekor/evidence" \
+            --start-size "$START_SIZE" --start-root "$START_ROOT" 2>&1 \
             | tee "$RUNNER_TEMP/live-rekor/live-rekor-output.txt"
 
       - name: Summarize the live test
         if: always() && inputs.publish && steps.pins.outcome == 'success'
         run: python -I .github/scripts/live_rekor_ci.py summary "$RUNNER_TEMP/live-rekor/live-rekor-output.txt"
 
+      # Checks the evidence offline against the Sigstore key pinned in the
+      # verifier itself, then writes SHA256SUMS. Fails closed: a missing file,
+      # a preimage that does not hash to its published value, or any proof
+      # that does not verify fails the run and leaves the archive unsealed.
+      - name: Check and seal the evidence
+        id: seal
+        if: always() && inputs.publish && steps.pins.outcome == 'success'
+        run: |
+          python -I evidence/verify_live_rekor.py seal "$RUNNER_TEMP/live-rekor"
+          sums=$(sha256sum "$RUNNER_TEMP/live-rekor/SHA256SUMS")
+          echo "manifest_sha256=${sums%% *}" >> "$GITHUB_OUTPUT"
+          echo "sealed=true" >> "$GITHUB_OUTPUT"
+
       - name: Upload results
+        id: upload
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: live-rekor-${{ github.run_id }}-${{ github.run_attempt }}
           # preflight.json and the raw public responses are written even when
-          # the preflight fails, so a failed run keeps its diagnostics.
+          # the preflight fails, and the evidence is written as the run goes,
+          # so a failed run keeps its diagnostics and what it published.
           path: ${{ runner.temp }}/live-rekor/
           if-no-files-found: warn
+          # 90 days is the most GitHub allows for a public repository.
+          # Copies that outlive it are listed in evidence/README.md.
           retention-days: 90
+
+  # Read-only. Checks the copy that GitHub stores, not the runner's folder.
+  evidence-check:
+    name: Check the uploaded evidence (read-only)
+    needs: live-rekor
+    if: needs.live-rekor.outputs.sealed == 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      zip_sha256: ${{ steps.unpack.outputs.zip_sha256 }}
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      ARTIFACT_ID: ${{ needs.live-rekor.outputs.artifact_id }}
+      ARTIFACT_DIGEST: ${{ needs.live-rekor.outputs.artifact_digest }}
+      MANIFEST_SHA256: ${{ needs.live-rekor.outputs.manifest_sha256 }}
+      ARTIFACT_NAME: live-rekor-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Check out the workflow's commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install requirements
+        run: python -m pip install --disable-pip-version-check --no-input -r requirements.txt
+
+      - name: Download the uploaded artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir "$RUNNER_TEMP/download"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" > "$RUNNER_TEMP/download/artifact.json"
+          python -I .github/scripts/evidence_pr.py artifact "$RUNNER_TEMP/download/artifact.json" \
+            --id "$ARTIFACT_ID" --name "$ARTIFACT_NAME" --run-id "$GITHUB_RUN_ID" --digest "$ARTIFACT_DIGEST"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$RUNNER_TEMP/download/artifact.zip"
+
+      # The zip is unpacked as data only (no links, no paths outside the
+      # folder, size limits) and nothing in it is run.
+      - name: Unpack it and check its SHA-256s
+        id: unpack
+        run: |
+          python -I .github/scripts/evidence_pr.py extract "$RUNNER_TEMP/download/artifact.zip" "$RUNNER_TEMP/unpacked" \
+            --digest "$ARTIFACT_DIGEST" --manifest-sha256 "$MANIFEST_SHA256"
+          sums=$(sha256sum "$RUNNER_TEMP/download/artifact.zip")
+          echo "zip_sha256=${sums%% *}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify the downloaded evidence
+        run: python -I evidence/verify_live_rekor.py check "$RUNNER_TEMP/unpacked"
+
+      - name: Report that the evidence was not preserved
+        if: failure()
+        run: |
+          echo "### Evidence NOT preserved" >> "$GITHUB_STEP_SUMMARY"
+          echo "The uploaded artifact failed its download, SHA-256 or verification check, so no pull request was opened. See this job's log." >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::The uploaded evidence did not pass its checks; no pull request was opened."
+
+  # The only job with write access. It runs only the standard-library script
+  # from the workflow's commit and handles the zip as opaque bytes.
+  evidence-pr:
+    name: Open a pull request that keeps the evidence
+    needs: [live-rekor, evidence-check]
+    if: needs.live-rekor.outputs.sealed == 'true' && needs.evidence-check.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      ARTIFACT_ID: ${{ needs.live-rekor.outputs.artifact_id }}
+      MANIFEST_SHA256: ${{ needs.live-rekor.outputs.manifest_sha256 }}
+      ZIP_SHA256: ${{ needs.evidence-check.outputs.zip_sha256 }}
+      ARTIFACT_NAME: live-rekor-${{ github.run_id }}-${{ github.run_attempt }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      RUN: ${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Check out the workflow's commit (its scripts only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: src
+          persist-credentials: false
+
+      - name: Check out the default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: base
+          persist-credentials: false
+
+      - name: Download the artifact again
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir "$RUNNER_TEMP/download"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" > "$RUNNER_TEMP/download/artifact.json"
+          python3 -I src/.github/scripts/evidence_pr.py artifact "$RUNNER_TEMP/download/artifact.json" \
+            --id "$ARTIFACT_ID" --name "$ARTIFACT_NAME" --run-id "$GITHUB_RUN_ID" --digest "$ZIP_SHA256"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$RUNNER_TEMP/download/artifact.zip"
+
+      # stage refuses unless the zip's SHA-256 is the one the read-only job
+      # checked, and writes only evidence/runs/<run>-<attempt>/; check-tree
+      # refuses unless those two new files are the only change.
+      - name: Add the zip and its provenance
+        run: |
+          python3 -I src/.github/scripts/evidence_pr.py stage "$RUNNER_TEMP/download/artifact.zip" base \
+            --digest "$ZIP_SHA256" --manifest-sha256 "$MANIFEST_SHA256" \
+            --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --artifact-id "$ARTIFACT_ID" \
+            --repository "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" --workflow-ref "$GITHUB_WORKFLOW_REF" \
+            --server-url "$GITHUB_SERVER_URL" \
+            --verifier src/evidence/verify_live_rekor.py --body "$RUNNER_TEMP/pr-body.md"
+          git -C base add -- "evidence/runs/$RUN"
+          python3 -I src/.github/scripts/evidence_pr.py check-tree base "evidence/runs/$RUN" --digest "$ZIP_SHA256"
+
+      - name: Push a new branch and open the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          branch="evidence/live-rekor-$RUN"
+          git -C base -c core.hooksPath=/dev/null \
+            -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit --no-verify --quiet -m "Keep the evidence from live Rekor run $RUN"
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git -C base -c core.hooksPath=/dev/null push --quiet origin "HEAD:refs/heads/$branch"
+          if ! gh api "repos/$GITHUB_REPOSITORY/pulls" -f title="Keep the evidence from live Rekor run $RUN" \
+               -f head="$branch" -f base="$DEFAULT_BRANCH" -F body=@"$RUNNER_TEMP/pr-body.md" > "$RUNNER_TEMP/pr.json"; then
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/$branch" || true
+            echo "::error::Could not open the pull request, so its branch was deleted. If GitHub says Actions may not create pull requests, the repository setting is off."
+            exit 1
+          fi
+          url=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["html_url"])' "$RUNNER_TEMP/pr.json")
+          echo "### Evidence pull request opened" >> "$GITHUB_STEP_SUMMARY"
+          echo "$url adds evidence/runs/$RUN/. It is not merged." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report that the evidence was not preserved
+        if: failure()
+        run: |
+          echo "### Evidence NOT preserved" >> "$GITHUB_STEP_SUMMARY"
+          echo "No pull request was opened (or its branch was deleted). The artifact is still kept for 90 days. See this job's log." >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::The evidence was not preserved in the repository."

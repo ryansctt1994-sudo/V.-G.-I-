@@ -4,6 +4,10 @@ a39039de796271f9c5c935c57973f699fb8ce4a27de6839dc9f97fe901866871  ./README-v0.3.
 3d79ac1903c07b03d945527ab4c1d0fed4f325cd455720d38db66d25ce51d89a  ./README-v0.4.md
 86d5ac33335975d96845bf20842bf2e74954d32aa05a7a3fbc6e47a600bbf28b  ./README.md
 0bdad3778a24ae33908a1f6ca658ee7e7db3637e56945124a43b839f434e44c2  ./demo-results.txt
+4d6b89412725920dadfa8083e21bb58923244908ed349976594c762ec42ffaf9  ./docs/evidence-retention-compliance.md
+0e04c0fdbb323bc64faaac53c363fcb07d80341bae280a391df04d2309f26359  ./docs/evidence-retention-requirements.md
+a1cb1dc2076e65db382e5519d801d2370f9b22871942cba35cbc9e1ccbfb89ea  ./evidence/README.md
+797e904445f7f1078d38bffae5d4dc7ad36f659bacb913fcc7523db4b7d6dc9b  ./evidence/verify_live_rekor.py
 c832bd31b1ad22c66924efac71c49e54c2a2dac107d8da4e8fcddca1d6fc64c5  ./examples/approval.json
 e9640f82f3b28a077bbbc903fe335706d06ee47457deb5c42ac60452ed64d7b3  ./examples/artifact.json
 b5048633673643cc7f5cc6d059fd8a8fb0bd051fe72f5456b3e4f32ae87dcf91  ./examples/authorization.json
@@ -23,7 +27,8 @@ c65bd62acbb8296c8d6b798871c64cc6463c6080d4051fa99f4dd61c37f1373f  ./gie/export_f
 647b0c287832c4ed1ded1e06279735cd8647841c562d6ef16ffc12b91bb2f69b  ./gie/hardened.py
 3d5e98fee5c0df6fc42862df64bf4eebb656e44075c8fd5ec6da4f1fb4d4507e  ./gie/isolation.py
 ec2b452754ffcc216ea39b037015ecc5e5fcea995ef4687de2b9b0423772bd8c  ./gie/kernel.py
-7f3aa504009010ddd90cf75d1e564cb84f6c7fee0666f2fc12c149b8ba7fb41d  ./gie/live_rekor04.py
+4deaf388137ef7b1e1f1bb682d24512ecbb762cab57e00edad7964882d96a56c  ./gie/live_evidence.py
+30d4eb7269f57a3906ba75ac23f23ae34ce361329aca80d0f9b2afa96d12e35b  ./gie/live_rekor04.py
 19654826dd5f2ccfe0109aa1a24fe0582315b7c71b68cfe0727f0c32df1e1fee  ./gie/model.py
 fbdf8b3c0ebbcbae0a57c62b7bb6217f341a6e20fc9406d4defbec25b42c25bf  ./gie/model_transparency.py
 d7e8cc7a6e3d3af5e5fa143f91cc772c8f98b2cf76f35879ca448044acfa7156  ./gie/model_v04.py
@@ -50,8 +55,10 @@ e0c411dd04e48affea10cc16a8b12638b21543cded414c3c8ffde7135155e845  ./test-results
 fafcc80cc35e0e89a4091c0b309b6f72a955d49831931d368ae418d664438034  ./test-results-v0.3.txt
 649af18d689b86f05cea8b054b19e9b13f35a600b49bd108f895a38b4e44313f  ./test-results-v0.4.txt
 baeb237c8b1a73360a9815d1f2cf37f1bd682e69ecc0ceecb6984598eedfeb96  ./test-results.txt
+131206bf04b282ee794a2ab53d03f816db0e7ff7d776888a29b684faecf65b07  ./tests/live_fake.py
 a614a0dc51737176f50ce086b2189074f1ad573a4afdb7e9b436588ff30879d7  ./tests/test_distributed.py
 4312673c19e70b8fc82ba238a4d471ebd42249794adf928ea3da6ca0dc1086d8  ./tests/test_hardened.py
 6b0e623c4a3db8734aae4874f3ee96e6a9afb65a3949132c7c6455183f59f473  ./tests/test_kernel.py
+3b45b9206f517050594a34d21ca88abc830b1d7d2a84c5a29e28abd4ac2058b0  ./tests/test_live_evidence.py
 7a6cd22339f03a3c00f6bd7fe7cf42b8cf94a965bcd15090ce2bda3835821374  ./tests/test_model_checks.py
 848f473611c6428d31c21325cb45eb6bd2217106f85a999e205dfa606e7951d1  ./tests/test_transparency.py

@@ -168,16 +168,18 @@ def served_key_der(body):
 
 
 def checkpoint(key, log_id, info):
-    """Verify the signed tree head and return (origin, signer, tree size)."""
+    """Verify the signed tree head and return (origin, signer, tree size, root hex)."""
     try:
         note = info['signedTreeHead']
         text, lines = note.rsplit('\n\n', 1)
         text += '\n'
         fields = text.splitlines()
         origin, size = fields[0], fields[1]
-        base64.b64decode(fields[2], validate=True)
+        root = base64.b64decode(fields[2], validate=True)
     except Exception:
         fail('could not read the signed tree head returned by the log')
+    if len(root) != 32 or not re.fullmatch('[1-9][0-9]{0,18}', size):
+        fail('the signed tree head has a malformed size or root')
     match = ORIGIN.fullmatch(origin)
     if not match:
         fail('checkpoint origin is not of the form "rekor.sigstore.dev - <shard number>"')
@@ -199,7 +201,7 @@ def checkpoint(key, log_id, info):
             fail('a checkpoint signature line for the pinned key did not verify')
     if not valid:
         fail('the current checkpoint carries no valid signature from the pinned key')
-    return origin, signer, int(size)
+    return origin, signer, int(size), root.hex()
 
 
 def pins(outdir):
@@ -223,6 +225,9 @@ def run_pins():
     DIAG.update({'rekor_url': url, 'pinned_log_id': log_id})
     if not re.fullmatch('[0-9a-f]{64}', log_id):
         fail('REKOR_LOG_ID must be 64 lowercase hex characters')
+    source = os.environ.get('REKOR_KEY_SOURCE', '').strip()
+    if not source or '\n' in source:
+        fail('REKOR_KEY_SOURCE must say, on one line, where the pinned key came from')
     key = pinned_key(os.environ['REKOR_PUBLIC_KEY_B64'], log_id)
     step('pinned key', result='hashes to the pinned log ID, ECDSA P-256')
 
@@ -258,13 +263,17 @@ def run_pins():
     if not isinstance(info, dict):
         step('log info', result='refused', reason='not a JSON object', **facts)
         fail('the log info response is not a JSON object')
-    origin, signer, size = checkpoint(key, log_id, info)
-    step('checkpoint', result='signed by the pinned key', origin=origin, signer=signer, tree_size=size, **facts)
+    origin, signer, size, root = checkpoint(key, log_id, info)
+    step('checkpoint', result='signed by the pinned key', origin=origin, signer=signer, tree_size=size, root=root, **facts)
 
     (OUTDIR / 'rekor.pem').write_bytes(key.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo))
-    (OUTDIR / 'pins.json').write_text(json.dumps({'log_id': log_id, 'origin': origin, 'signer': signer, 'tree_size': size}, indent=2) + '\n')
+    # The tree head is the starting point the evidence links every later head to.
+    (OUTDIR / 'pins.json').write_text(json.dumps({'log_id': log_id, 'origin': origin, 'signer': signer, 'tree_size': size,
+                                                  'root': root, 'key_source': source}, indent=2) + '\n')
     output('origin', origin)
     output('signer', signer)
+    output('tree_size', str(size))
+    output('root', root)
     DIAG['status'] = 'passed'
     save_diagnostics()
     print(f'Pinned key matches the served key; it signs the current checkpoint.\norigin: {origin}\nsigner: {signer}\ntree size: {size}')
