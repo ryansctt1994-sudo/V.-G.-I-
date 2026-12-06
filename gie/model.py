@@ -3,6 +3,7 @@ Models a single candidate, one specification revision, and synchronous witness a
 """
 from dataclasses import dataclass, replace
 from collections import deque
+from gie.modelcheck import check
 
 @dataclass(frozen=True)
 class State:
@@ -46,10 +47,10 @@ def transitions(s):
 
 
 def invariants(s):
-    assert not s.approved or s.valid_evidence, 'approval without verification'
-    assert s.phase!='CONSUMED' or (s.approved and s.valid_evidence and s.candidate_epoch==s.epoch), 'consumption without current approval'
-    assert not s.release or (s.phase=='CONSUMED' and s.released_epoch==s.candidate_epoch and s.witness>=s.release_local>=1), 'unwitnessed or stale release'
-    assert not (s.pending and s.release), 'release during pending commit'
+    check(not s.approved or s.valid_evidence, 'approval without verification')
+    check(s.phase!='CONSUMED' or (s.approved and s.valid_evidence and s.candidate_epoch==s.epoch), 'consumption without current approval')
+    check(not s.release or (s.phase=='CONSUMED' and s.released_epoch==s.candidate_epoch and s.witness>=s.release_local>=1), 'unwitnessed or stale release')
+    check(not (s.pending and s.release), 'release during pending commit')
 
 
 def explore():
@@ -59,7 +60,7 @@ def explore():
         for label,n in transitions(s):
             edges+=1; invariants(n)
             if n not in seen: seen.add(n); queue.append(n)
-    assert any(s.release for s in seen), 'vacuous: no successful release'
+    check(any(s.release for s in seen), 'vacuous: no successful release')
     return len(seen),edges
 
 if __name__=='__main__':

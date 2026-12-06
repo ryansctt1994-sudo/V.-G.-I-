@@ -4,6 +4,7 @@ two enrolled monitors, one pinned append-only log. IDs encode exact chain hashes
 """
 from dataclasses import dataclass, replace
 from collections import deque
+from gie.modelcheck import check
 
 # phase: 0 authorized, 1 prepared, 2 local, 3 witness, 4 included,
 # 5 monitor A, 6 monitor B, 7 finalized, 8 result delivered.
@@ -99,11 +100,14 @@ def replay(projections):
         candidates=nxt
     return bool(candidates)
 
-if __name__=='__main__':
+def main():
     import json
     honest=explore(); bad=explore(True)
     print('MODELED: 2-of-2; at least one monitor honest, log append-only, one rollback, one authorized artifact')
-    print(json.dumps(honest,indent=2));assert honest['violations']==0 and honest['unrecoverable']==0
+    print(json.dumps(honest,indent=2));check(honest['violations']==0 and honest['unrecoverable']==0,'honest-monitor model has violations or unrecoverable states')
     print('MODELED: both monitors may be compromised; expected counterexample')
-    print(json.dumps(bad,indent=2));assert bad['double_release_states']>0
+    print(json.dumps(bad,indent=2));check(bad['double_release_states']>0,'expected all-compromised counterexample not found')
     print('MODELED: conditional recoverability is existential under restored services and retained local journal; not unconditional liveness.')
+
+if __name__=='__main__':
+    main()

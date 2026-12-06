@@ -1,6 +1,7 @@
 """Bounded model of dual rollback, external inclusion and crash/lost ACK."""
 from dataclasses import dataclass,replace
 from collections import deque
+from gie.modelcheck import check
 @dataclass(frozen=True)
 class State:
     local:int=1       # 1 = independently authorized, 2 = consumed
@@ -29,13 +30,13 @@ def explore():
     s=State(); queue=deque([s]); seen={s}; edges=0; rollback=False
     while queue:
         s=queue.popleft()
-        assert s.releases<=1, 'duplicate release'
-        assert not s.releases or s.external==2, 'release without external inclusion'
+        check(s.releases<=1, 'duplicate release')
+        check(not s.releases or s.external==2, 'release without external inclusion')
         for label,n in transitions(s):
             edges+=1
-            if label=='dual_rollback' and s.releases: rollback=True; assert n.external==2 and n.local==1
+            if label=='dual_rollback' and s.releases: rollback=True; check(n.external==2 and n.local==1, 'dual rollback lost external inclusion')
             if n not in seen: seen.add(n); queue.append(n)
-    assert rollback and any(s.releases==1 for s in seen)
+    check(rollback and any(s.releases==1 for s in seen), 'vacuous: dual rollback after release never reached')
     return len(seen),edges
 if __name__=='__main__':
     n,e=explore();print(f'{n} reachable states, {e} transitions; no duplicate release or release without inclusion; dual rollback reachable and blocked.')
