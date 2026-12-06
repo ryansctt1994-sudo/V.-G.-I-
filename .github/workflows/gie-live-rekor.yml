@@ -14,6 +14,13 @@ name: GIE live Rekor test
 # hashedrekord entries. Each entry holds only a SHA-256 hash of a kernel
 # checkpoint, an ECDSA signature over it, and the throwaway public key.
 # No repository secrets are used. Entries on the public log cannot be removed.
+#
+# A publish run also keeps the evidence an outsider needs to check those
+# entries without trusting this run: the exact bytes behind each hash, the
+# bodies sent to Rekor, Rekor's responses, consistency proofs and the public
+# keys (evidence/README.md). Before upload, evidence/verify_live_rekor.py
+# checks all of it offline and writes a SHA-256 manifest; the run fails if
+# anything is missing or does not verify. No private key is kept.
 
 on:
   workflow_dispatch:
@@ -50,6 +57,7 @@ jobs:
       # The log ID is the SHA-256 of this key in DER form.
       REKOR_LOG_ID: c0d23d6ad406973f9559f3ba2d1ca01f84147d8ffc5b8445c224f98b9591801d
       REKOR_PUBLIC_KEY_B64: MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE2G2Y+2tabdTV5BcGiBIx0a9fAFwrkBbmLSGtks4L3qX6yYY0zufBnhC8Ur/iy55GhWP/9A/bY2LhC30M9+RYtw==
+      REKOR_KEY_SOURCE: "Sigstore trusted_root.json (tuf-repo-cdn.sigstore.dev), tlog entry for https://rekor.sigstore.dev, as bundled in sigstore-python at commit c98a5c4"
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -74,15 +82,27 @@ jobs:
         env:
           ORIGIN: ${{ steps.pins.outputs.origin }}
           SIGNER: ${{ steps.pins.outputs.signer }}
+          START_SIZE: ${{ steps.pins.outputs.tree_size }}
+          START_ROOT: ${{ steps.pins.outputs.root }}
         run: |
           python -W ignore::ResourceWarning -m gie.live_rekor04 \
             --log-key "$RUNNER_TEMP/live-rekor/rekor.pem" \
-            --origin "$ORIGIN" --signer "$SIGNER" --publish 2>&1 \
+            --origin "$ORIGIN" --signer "$SIGNER" --publish \
+            --evidence "$RUNNER_TEMP/live-rekor/evidence" \
+            --start-size "$START_SIZE" --start-root "$START_ROOT" 2>&1 \
             | tee "$RUNNER_TEMP/live-rekor/live-rekor-output.txt"
 
       - name: Summarize the live test
         if: always() && inputs.publish && steps.pins.outcome == 'success'
         run: python -I .github/scripts/live_rekor_ci.py summary "$RUNNER_TEMP/live-rekor/live-rekor-output.txt"
+
+      # Checks the evidence offline against the Sigstore key pinned in the
+      # verifier itself, then writes SHA256SUMS. Fails closed: a missing file,
+      # a preimage that does not hash to its published value, or any proof
+      # that does not verify fails the run and leaves the archive unsealed.
+      - name: Check and seal the evidence
+        if: always() && inputs.publish && steps.pins.outcome == 'success'
+        run: python -I evidence/verify_live_rekor.py seal "$RUNNER_TEMP/live-rekor"
 
       - name: Upload results
         if: always()
@@ -90,7 +110,10 @@ jobs:
         with:
           name: live-rekor-${{ github.run_id }}-${{ github.run_attempt }}
           # preflight.json and the raw public responses are written even when
-          # the preflight fails, so a failed run keeps its diagnostics.
+          # the preflight fails, and the evidence is written as the run goes,
+          # so a failed run keeps its diagnostics and what it published.
           path: ${{ runner.temp }}/live-rekor/
           if-no-files-found: warn
+          # 90 days is the most GitHub allows for a public repository.
+          # Copies that outlive it are listed in evidence/README.md.
           retention-days: 90

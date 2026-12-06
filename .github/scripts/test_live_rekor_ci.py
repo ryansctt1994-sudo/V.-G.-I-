@@ -133,6 +133,7 @@ class Preflight(unittest.TestCase):
             'REKOR_URL': 'https://rekor.sigstore.dev',
             'REKOR_LOG_ID': self.log_id,
             'REKOR_PUBLIC_KEY_B64': base64.b64encode(der(self.log.public_key())).decode(),
+            'REKOR_KEY_SOURCE': 'test key generated in setUp',
             'GITHUB_STEP_SUMMARY': str(self.dir / 'summary.md'),
             'GITHUB_OUTPUT': str(self.dir / 'outputs.txt')})
         self.env.start()
@@ -201,6 +202,21 @@ class Preflight(unittest.TestCase):
         self.assertEqual(self.requests, [
             ('https://rekor.sigstore.dev/api/v1/log/publicKey', 'application/x-pem-file'),
             ('https://rekor.sigstore.dev/api/v1/log', 'application/json')])
+
+    def test_records_the_starting_tree_head_and_key_source(self):
+        self.passes()
+        pins = json.loads((self.out / 'pins.json').read_text())
+        self.assertEqual(pins['tree_size'], 123456)
+        self.assertEqual(pins['root'], (b'r' * 32).hex())
+        self.assertEqual(pins['key_source'], 'test key generated in setUp')
+        self.assertIn('tree_size=123456', self.outputs())
+        self.assertIn('root=' + (b'r' * 32).hex(), self.outputs())
+
+    def test_refuses_without_a_key_source(self):
+        for value in ('', '   ', 'two\nlines'):
+            with self.subTest(value=value), mock.patch.dict(os.environ, {'REKOR_KEY_SOURCE': value}):
+                self.fails('REKOR_KEY_SOURCE')
+                self.assertEqual(self.requests, [])
 
     def test_passes_with_pem_body(self):
         diag = self.passes()
