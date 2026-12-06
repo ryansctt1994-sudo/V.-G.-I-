@@ -6,7 +6,8 @@ name: GIE live Rekor test
 #
 # With "Publish" off (the default) this is a dry run: it checks that the Rekor
 # log key pinned below matches what rekor.sigstore.dev serves and signs the
-# log's current checkpoint, and publishes nothing.
+# log's current checkpoint, and publishes nothing. Publish on runs the same
+# check first and stops before publishing if any part of it fails.
 #
 # With "Publish" on it runs gie/live_rekor04.py against the public Rekor log.
 # Each run generates throwaway keys and permanently publishes a few
@@ -88,8 +89,8 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: live-rekor-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/live-rekor/pins.json
-            ${{ runner.temp }}/live-rekor/live-rekor-output.txt
-          if-no-files-found: ignore
+          # preflight.json and the raw public responses are written even when
+          # the preflight fails, so a failed run keeps its diagnostics.
+          path: ${{ runner.temp }}/live-rekor/
+          if-no-files-found: warn
           retention-days: 90

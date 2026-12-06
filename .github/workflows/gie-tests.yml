@@ -1,8 +1,8 @@
 name: GIE tests
 
-# Runs the full test suite and the three bounded models twice: normally and
-# under `python -O`, which strips `assert` statements. Both runs must pass,
-# and a skipped test counts as a failure.
+# Runs the full test suite, the live Rekor preflight tests and the three
+# bounded models twice: normally and under `python -O`, which strips `assert`
+# statements. Both runs must pass, and a skipped test counts as a failure.
 #
 # Pushes to this repository run through `push`. `pull_request` only adds
 # runs for pull requests opened from forks, so a branch here is not tested twice.
@@ -78,6 +78,19 @@ jobs:
             exit 1
           fi
           echo "### Test suite, $([ -n "$PYFLAGS" ] && echo 'python -O' || echo python): $ran, OK, none skipped" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Live Rekor preflight tests (no network)
+        run: |
+          log="$RUNNER_TEMP/helper-tests.log"
+          flags=(); if [ -n "$PYFLAGS" ]; then flags=("$PYFLAGS"); fi
+          python "${flags[@]}" -m unittest discover -s .github/scripts -p 'test_*.py' -v 2>&1 | tee "$log"
+          verdict=$(grep -E '^(OK|FAILED)( \(.*\))?$' "$log" | tail -n 1 || true)
+          ran=$(grep -E '^Ran [0-9]+ tests? in ' "$log" | tail -n 1 || true)
+          if [ -z "$ran" ] || [ "$verdict" != "OK" ]; then
+            echo "::error::Preflight tests did not finish with a plain OK (got: ${verdict:-no verdict})."
+            exit 1
+          fi
+          echo "- Live Rekor preflight tests: $ran, OK" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Bounded models
         run: |
