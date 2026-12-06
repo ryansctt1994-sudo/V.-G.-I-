@@ -210,6 +210,6 @@ CI: GIE tests workflow run
 on commit `a1b372c`, the commit that made the code changes above: both jobs
 green, "Tests and models (python)" (`optimize = 0`) and "(python -O)"
 (`optimize = 1`), each 188 core tests OK with none skipped, 61 helper tests
-OK, and the three models passing. The following commit changes only this
-paragraph and the root `SHA256SUMS`, so the line references above hold for
-both.
+OK, and the three models passing. The commits after it change only this
+document and the root `SHA256SUMS`, so the line references above hold for
+them too.
