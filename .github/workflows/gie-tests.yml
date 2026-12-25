@@ -92,6 +92,14 @@ jobs:
           fi
           echo "- Live Rekor preflight tests: $ran, OK" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Independent Rekor entry check tests (no network)
+        run: |
+          flags=(); if [ -n "$PYFLAGS" ]; then flags=("$PYFLAGS"); fi
+          python -I "${flags[@]}" tools/rekor_entry_check/test_verify_rekor_entries.py -v 2>&1 | tee "$RUNNER_TEMP/rekor-check-tests.log"
+          verdict=$(grep -E '^(OK|FAILED)( \(.*\))?$' "$RUNNER_TEMP/rekor-check-tests.log" | tail -n 1 || true)
+          [ "$verdict" = "OK" ] || { echo "::error::Rekor entry check tests did not finish with a plain OK"; exit 1; }
+          echo "- Independent Rekor entry check tests: OK" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Bounded models
         run: |
           flags=(); if [ -n "$PYFLAGS" ]; then flags=("$PYFLAGS"); fi
