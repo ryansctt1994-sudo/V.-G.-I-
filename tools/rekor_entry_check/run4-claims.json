@@ -1,0 +1,39 @@
+{
+  "format": "gie-kit-rekor-claims/1",
+  "status": "CHECKED AGAINST THE RUN'S JOB LOG",
+  "what": "Five hashedrekord entries published by GitHub Actions run 47647288080 of ryansctt1994-sudo/V.-G.-I- on 2026-12-06.",
+  "source": "UUIDs, global indexes and integrated times as printed in the job log of run 47647288080 (job 146075028340, 'Live Rekor test (publish)', commit bb56bc4), fetched through the GitHub API on 2026-12-25; a copy is in the reviewer kit's evidence folder. They match the earlier hand-copied list in the master overview, section VI-D.",
+  "run_url": "https://github.com/ryansctt1994-sudo/V.-G.-I-/actions/runs/47647288080",
+  "artifact_id": "15986757148",
+  "artifact_sha256_github": "4e5a329ba30d25752eacd26eb2202f39a49b279f0fa6f5f367a7b85c0c4316f5",
+  "artifact_expires_at": "2027-03-06T12:05:23Z",
+  "origin": "rekor.sigstore.dev - 1193050959916656506",
+  "date_utc": "2026-12-06",
+  "entries": [
+    {
+      "log_index": 4279096501,
+      "uuid": "108e9186e8c5677ae7c05d9bc604e87422340ce1debe9dd15b96a8fab93416077d822c5e7948f475",
+      "integrated_time": 1796558741
+    },
+    {
+      "log_index": 4279096846,
+      "uuid": "108e9186e8c5677a0ad56abd0920278a0315b1ec4af879cb713a1ede3d9173f91899de7e69cf2798",
+      "integrated_time": 1796558743
+    },
+    {
+      "log_index": 4279097340,
+      "uuid": "108e9186e8c5677a1d42b936e9d922621e23e12a74464f1edaf6b420528376049b897cadaca861b0",
+      "integrated_time": 1796558746
+    },
+    {
+      "log_index": 4279097805,
+      "uuid": "108e9186e8c5677af2226210121449baa8a0b099f272dce013cf61870417dde8bd6306642a07939c",
+      "integrated_time": 1796558749
+    },
+    {
+      "log_index": 4279098117,
+      "uuid": "108e9186e8c5677a4ea78b27ef9cc9f6cf9d6a3a26d620582d55bf357463d3d5223fe98b817374b8",
+      "integrated_time": 1796558751
+    }
+  ]
+}
