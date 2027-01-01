@@ -129,6 +129,14 @@ class ResourceOwner:
                 self._freshness.record_resolution(supersedes, grant_id, outcome)
         return reconciled
 
+    def committed_receipts(self) -> list:
+        """(grant_id, effect_id, signed receipt text) for every redemption committed
+        here, oldest first. Read-only, and the authoritative source for republishing
+        evidence. The text is returned as stored: the reader must validate it."""
+        return self._conn.execute(
+            "SELECT grant_id, effect_id, receipt_json FROM redemptions ORDER BY rowid"
+        ).fetchall()
+
     def unresolved_grants(self) -> dict:
         """Grants the coordination store knows about that have no local record.
 
@@ -212,8 +220,7 @@ class ResourceOwner:
             if not self._authority.verify(canonical(grant), token.signature):
                 raise AuthorizationError("grant signature is invalid")
 
-            if time.time() > float(grant["expires_at"]):
-                raise AuthorizationError("grant has expired")
+            expired = time.time() > float(grant["expires_at"])
 
             # Effect binding: exactly the authorized effect, nothing "close".
             if effect_identity(effect) != grant["effect_id"]:
@@ -242,6 +249,17 @@ class ResourceOwner:
         ).fetchone()
         if existing is not None:
             return SignedReceipt(**json.loads(existing[0]))
+
+        # Expiry limits NEW authority, so it is checked only now: a late retry of a
+        # committed grant has already been given its original receipt, and an
+        # expired grant whose history is undeterminable is UNKNOWN, not refused.
+        if expired:
+            if self._freshness.state(grant_id) == PENDING:
+                raise RecoveryBlocked(
+                    "grant expired after being reserved, with no local record: "
+                    "prior execution cannot be determined (outcome UNKNOWN)"
+                )
+            raise AuthorizationError("grant has expired")
 
         self._crash("before_transaction")
 

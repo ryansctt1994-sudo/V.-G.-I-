@@ -1,4 +1,4 @@
-.PHONY: demo test test-leaks install
+.PHONY: demo test test-leaks test-mutants install
 
 install:
 	pip install -e .
@@ -18,3 +18,7 @@ test-leaks:
 	echo "$$out" | tail -3; \
 	if echo "$$out" | grep -q "ResourceWarning"; then \
 	  echo "$$out" | grep "ResourceWarning: unclosed"; echo "FAIL: leaked resources"; exit 1; fi; exit $$rc
+
+# Removes each guard in turn, in temporary copies, and requires a test to fail.
+test-mutants:
+	python tests/mutants.py

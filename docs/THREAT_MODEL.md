@@ -91,6 +91,9 @@ These are explicit so no result is read as more than it is:
 13. **Ambiguous or non-canonicalizable input is refused early.** One validator
     runs in the proposer, in the authority before policy, and in the owner before
     reservation; JSON text from a peer is decoded strictly. → `test_json_boundary`
+14. **A committed redemption does not lose its evidence to a crash.** Recovery
+    republishes the original receipt from the owner's ledger, validates it first,
+    and never executes anything. → `test_publication_recovery`
 
 ### Audited input inventory (basis for the path-substitution claim)
 
@@ -162,6 +165,45 @@ re-executed automatically. The cost is real — an honest crash mid-transaction
 (e.g. power loss) leaves that grant blocked, and recovery is an investigated,
 human decision followed by a **new** grant. The service reports such attempts as
 `UNKNOWN`, not `REFUSED`, because the system does not know what happened.
+
+### Publishing receipts after a crash
+
+The owner's ledger is authoritative. The evidence store is a separate database, so
+a crash can leave a committed redemption unpublished. The broker keeps no durable
+state, so nothing of its own can be lost or wiped: what remains to publish is the
+difference between the two. `Broker.recover_publications()` closes it at startup.
+
+- **Nothing is re-executed**, and the published receipt is the original, byte for
+  byte in canonical form.
+- **Nothing is accepted on trust.** A receipt must be complete, signed by the
+  executor, and about the grant and effect it is filed under.
+- **Problems are reported, not hidden.** A bad receipt or a conflict leaves
+  `complete` false. The report is decided by reading the store back.
+- **Corrupt evidence rows** are replaced by the original, and their bytes are kept
+  in `quarantine`. Two different receipts validly signed for one grant are a
+  conflict, and neither is touched.
+- **If publication fails**, the caller gets `PublicationPending`, which says the
+  redemption committed and carries the receipt.
+- **Ambiguous grants stay `UNKNOWN`.** With no known commit there is no receipt to
+  publish. A publication failure never creates a blocked grant.
+
+Expiry limits new authority only. A late retry of a committed grant returns its
+original receipt, and an expired grant with an undetermined history is `UNKNOWN`.
+
+**Assumptions and gaps:**
+
+- **Running a proposal again is a new attempt.** `Broker.run` issues a new grant
+  each time, so a caller that lost the answer and calls it again applies the change
+  again. Nothing links a proposal to its earlier grant. Use the same grant to retry.
+- **The owner's ledger must survive.** If it is rolled back, a receipt that was
+  never published cannot be rebuilt.
+- **The executor key must persist.** Receipts signed by a retired key are reported
+  as problems. There is no key history.
+- **In-process only.** The socket service has no operation for listing committed
+  receipts, so a broker in another process cannot run this recovery yet.
+- **Tests kill the process, not the machine.** Power loss and disks that
+  acknowledge writes they have not made are not tested.
+- **The hash-linked ledger is still separate** and is not written by the broker.
 
 ### Recovering a blocked grant
 

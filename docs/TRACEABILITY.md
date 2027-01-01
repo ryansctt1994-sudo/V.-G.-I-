@@ -83,14 +83,14 @@ gap.
 | SEC-011 | Forge ALLOW without a grant | ✓ | `test_negative::...request_without_grant`, `...forged_grant` |
 | SEC-012 | Policy service unavailable | ✓ | `test_failclosed::...policy_unavailable_blocks_grant_issuance` |
 | SEC-013 | Chronicle write fails | ✓ | `test_failclosed::...chronicle_write_failure_rolls_back_effect` |
-| SEC-014 | Crash after effect, before ack | ✓ | `test_crash_recovery` — real SIGKILL at before/after-reserve/mid/after-commit + restart; ambiguous cases block as UNKNOWN; `unresolved_grants()` lists them for an operator |
+| SEC-014 | Crash after effect, before ack | ✓ | `test_crash_recovery` — real SIGKILL at before/after-reserve/mid/after-commit + restart; ambiguous cases block as UNKNOWN; `unresolved_grants()` lists them for an operator. Receipt publication after a crash: `test_publication_recovery` |
 | SEC-015 | Alter a receipt / ledger, recompute hash | ✓* | `test_ledger` (tamper, delete, reorder; external checkpoint catches full rewrite). *Guarantee is conditional on an external anchor — see note below. |
 | SEC-016 | Forge matching receipt + observation | ◑ | `test_negative::...fabricated_receipt...` (signature); observation independence under common control ✗ |
 | SEC-017 | Verification command does not verify | ✓ | `test_verification::...non_verifying_command_is_not_verified` |
 | SEC-018 | Mandatory dependency missing | ✓ | `test_verification::...missing_mandatory_dependency_blocks` |
 | SEC-019 | Unauthorized policy amendment | ✗ | governance registry (GOV) not yet built |
 | SEC-020 | Tool delegates stronger capability | ✗ | capability attenuator (PRIV-01) not yet built |
-| SEC-021 | Malformed structured input | ✓* | `test_json_boundary` (duplicate keys at any depth, NaN/Infinity, `1e400` overflow, surrogates, nesting; native objects refused by proposer, authority-before-policy and owner-before-reservation) + `test_ipc_robustness` + `test_input_hardening`. *Self-verified only. JSON text is decoded strictly at the IPC boundary and in ledger verification; the owner and receipt store still read back their own stored receipts with the plain decoder. |
+| SEC-021 | Malformed structured input | ✓* | `test_json_boundary` (duplicate keys at any depth, NaN/Infinity, `1e400` overflow, surrogates, nesting; native objects refused by proposer, authority-before-policy and owner-before-reservation) + `test_ipc_robustness` + `test_input_hardening`. *Self-verified only. JSON text is decoded strictly at the IPC boundary and in ledger verification; the owner still reads back its own stored receipts with the plain decoder. |
 | SEC-022 | Shell metacharacters in parameters | ✗ | no shell surface yet; N/A until one exists |
 | SEC-023 | Unauthorized outcome query | ✗ | outcome query API not yet built |
 | SEC-024 | External confirmation unavailable | ✓ | `test_outcomes::...unavailable_is_unknown_not_committed` |
@@ -126,6 +126,25 @@ The canonical byte contract is written down in `vgi/contracts/encoding.py` and
 pinned by golden vectors that also pass on the old encoder, so encodings of
 still-accepted values did not change. It is deterministic for this
 implementation, not RFC 8785.
+
+## Increment C — receipt publication recovery (self-verified, not yet reviewed)
+
+Found by probing `d4dc0d6`:
+
+| Behaviour at `d4dc0d6` | Now |
+|---|---|
+| Crash or storage failure after commit left no receipt in the evidence store, permanently | Republished from the owner's ledger at startup |
+| The caller saw a raw storage error for a committed change | `PublicationPending`, carrying the committed receipt |
+| The evidence store accepted a forged receipt | Refused |
+| A conflicting receipt was silently ignored | `ReceiptConflict` |
+| A late retry of a committed grant was refused as expired | Returns the original receipt |
+| An expired grant with an undetermined history was refused as expired | `UNKNOWN` |
+
+Duplicate effects are counted with a database trigger on real writes, because
+repeating a `set` does not show in the stored value. `make test-mutants` removes
+each guard in turn, here and at the JSON boundary, and requires a test to fail.
+Assumptions and gaps are listed in THREAT_MODEL.md, "Publishing receipts after a
+crash".
 
 ## Definition of Done (milestone)
 

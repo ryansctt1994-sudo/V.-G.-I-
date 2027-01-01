@@ -6,7 +6,7 @@ independent freshness authority so that a consumed grant stays consumed even if
 the resource's own state is rolled back.
 """
 
-from vgi.execution.broker import Broker, TransactionResult  # noqa: F401
+from vgi.execution.broker import Broker, PublicationPending, PublicationReport, TransactionResult  # noqa: F401
 from vgi.execution.freshness import FreshnessAuthority  # noqa: F401
 from vgi.execution.owner_service import OwnerService, build_owner  # noqa: F401
 from vgi.execution.resource_owner import (  # noqa: F401

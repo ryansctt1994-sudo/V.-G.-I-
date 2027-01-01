@@ -78,7 +78,10 @@ def build_system(workdir: str, *, policy: PolicyService | None = None) -> System
     )
 
     # --- assurance domain: receipts + independent witness ---------------------
-    receipts = ReceiptStore(receipts_db)
+    receipts = ReceiptStore(
+        receipts_db,
+        executor_verify_key=resource_owner.executor_verify_key,  # public key only
+    )
     witness = Witness(
         resource_db,
         executor_verify_key=resource_owner.executor_verify_key,  # public key only
