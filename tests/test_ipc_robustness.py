@@ -93,19 +93,23 @@ class _Fixture:
         self.workdir = tempfile.mkdtemp(prefix="vgi-ipc-")
         self.coord_db = os.path.join(self.workdir, "coord.db")
         self.resource_db = os.path.join(self.workdir, "resource.db")
+        issue_coord = FreshnessAuthority(self.coord_db)
+        self.addCleanup(issue_coord.close)
         self.authority = GrantAuthority(
-            KeyPair.generate(), default_config_policy(), FreshnessAuthority(self.coord_db)
+            KeyPair.generate(), default_config_policy(), issue_coord
         )
         self.executor_key = KeyPair.generate()
         self._saved_timeout = owner_service._CONN_TIMEOUT
         owner_service._CONN_TIMEOUT = 0.5  # keep stall tests fast
 
     def _make_owner(self) -> ResourceOwner:
+        coord = FreshnessAuthority(self.coord_db)
+        self.addCleanup(coord.close)
         return ResourceOwner(
             self.resource_db,
             executor_key=self.executor_key,
             authority_verify_key=self.authority.verify_key,
-            freshness=FreshnessAuthority(self.coord_db),
+            freshness=coord,
         )
 
     def _valid_request(self) -> dict:
@@ -205,15 +209,20 @@ class BoundSocketIPCTest(_Fixture, unittest.TestCase):
         def serve() -> None:
             # Build the owner in the thread that serves it (SQLite connections are
             # per-thread; in production the service is its own process).
+            coord = FreshnessAuthority(self.coord_db)
             owner = ResourceOwner(
                 self.resource_db,
                 executor_key=self.executor_key,
                 authority_verify_key=verify_key,
-                freshness=FreshnessAuthority(self.coord_db),
+                freshness=coord,
             )
-            OwnerService(self.sock, owner, allowed_uids={os.geteuid()}).serve_forever(
-                stop_event=self.stop
-            )
+            try:
+                OwnerService(
+                    self.sock, owner, allowed_uids={os.geteuid()}
+                ).serve_forever(stop_event=self.stop)
+            finally:
+                owner.close()
+                coord.close()
 
         self.thread = threading.Thread(target=serve, daemon=True)
         self.thread.start()

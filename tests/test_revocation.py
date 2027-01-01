@@ -30,17 +30,22 @@ class RevocationTest(unittest.TestCase):
         self.authority_key = KeyPair.generate()
         self.executor_key = KeyPair.generate()
         self.coord = FreshnessAuthority(self.coord_db)
+        self.addCleanup(self.coord.close)
         self.authority = GrantAuthority(self.authority_key, default_config_policy(), self.coord)
         self.proposer = Proposer()
 
     def _owner(self, hook=None) -> ResourceOwner:
-        return ResourceOwner(
+        coord = FreshnessAuthority(self.coord_db)
+        self.addCleanup(coord.close)
+        owner = ResourceOwner(
             self.resource_db,
             executor_key=self.executor_key,
             authority_verify_key=self.authority.verify_key,
-            freshness=FreshnessAuthority(self.coord_db),
+            freshness=coord,
             crash_hook=hook,
         )
+        self.addCleanup(owner.close)
+        return owner
 
     def _grant(self, value: str):
         proposal = self.proposer.propose_config_change("log.level", value)

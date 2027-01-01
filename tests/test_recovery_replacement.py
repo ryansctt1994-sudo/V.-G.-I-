@@ -31,16 +31,21 @@ class ReplacementDisciplineTest(unittest.TestCase):
         self.coord_db = os.path.join(self.workdir, "coord.db")
         self.authority_key = KeyPair.generate()
         self.executor_key = KeyPair.generate()
+        issue_coord = FreshnessAuthority(self.coord_db)
+        self.addCleanup(issue_coord.close)
+        owner_coord = FreshnessAuthority(self.coord_db)
+        self.addCleanup(owner_coord.close)
         self.authority = GrantAuthority(
-            self.authority_key, default_config_policy(), FreshnessAuthority(self.coord_db)
+            self.authority_key, default_config_policy(), issue_coord
         )
         self.proposer = Proposer()
         self.owner = ResourceOwner(
             os.path.join(self.workdir, "resource.db"),
             executor_key=self.executor_key,
             authority_verify_key=self.authority.verify_key,
-            freshness=FreshnessAuthority(self.coord_db),
+            freshness=owner_coord,
         )
+        self.addCleanup(self.owner.close)
 
     def _apply(self, value, precondition=None) -> str:
         proposal = self.proposer.propose_config_change(

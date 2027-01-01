@@ -30,6 +30,7 @@ class FailClosedTest(unittest.TestCase):
         self.authority_key = KeyPair.generate()
         self.executor_key = KeyPair.generate()
         self.freshness = FreshnessAuthority(os.path.join(self.workdir, "freshness.db"))
+        self.addCleanup(self.freshness.close)
         self.resource_db = os.path.join(self.workdir, "resource.db")
         self.owner = ResourceOwner(
             self.resource_db,
@@ -37,6 +38,7 @@ class FailClosedTest(unittest.TestCase):
             authority_verify_key=self.authority_key.verify_key,
             freshness=self.freshness,
         )
+        self.addCleanup(self.owner.close)
         self.proposer = Proposer()
 
     def test_policy_unavailable_blocks_grant_issuance(self) -> None:

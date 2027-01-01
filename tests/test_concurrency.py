@@ -77,11 +77,13 @@ class ConcurrentRedemptionTest(unittest.TestCase):
         self.assertEqual(len(receipt_ids), 1, f"expected one effect, got {receipt_ids}")
 
         # The effect landed exactly once and the value is correct.
+        reader_coord = FreshnessAuthority(freshness_db)
+        self.addCleanup(reader_coord.close)
         reader = ResourceOwner(
             resource_db,
             executor_key=executor_key,
             authority_verify_key=authority.verify_key,
-            freshness=FreshnessAuthority(freshness_db),
+            freshness=reader_coord,
         )
         self.assertEqual(reader.current_value("log.level"), "debug")
         reader.close()

@@ -58,12 +58,15 @@ class CrashRecoveryTest(unittest.TestCase):
         issue_fresh.close()
         self.request = {"effect": self.proposal.effect, "grant_token": self.grant.to_dict()}
 
-    def _owner(self, crash_hook=None) -> ResourceOwner:
+    def _owner(self, crash_hook=None, coord=None) -> ResourceOwner:
+        if coord is None:
+            coord = FreshnessAuthority(self.fresh_db)
+            self.addCleanup(coord.close)
         return ResourceOwner(
             self.resource_db,
             executor_key=self.executor_key,
             authority_verify_key=self.authority_key.verify_key,
-            freshness=FreshnessAuthority(self.fresh_db),
+            freshness=coord,
             crash_hook=crash_hook,
         )
 
@@ -261,7 +264,9 @@ class CrashRecoveryTest(unittest.TestCase):
         barrier = threading.Barrier(8)
 
         def worker() -> None:
-            owner = self._owner()
+            # SQLite connections are per-thread: open and close them here.
+            coord = FreshnessAuthority(self.fresh_db)
+            owner = self._owner(coord=coord)
             barrier.wait()
             try:
                 r = owner.redeem_and_apply(self.request)
@@ -272,6 +277,7 @@ class CrashRecoveryTest(unittest.TestCase):
                     results.append("refused")
             finally:
                 owner.close()
+                coord.close()
 
         threads = [threading.Thread(target=worker) for _ in range(8)]
         for t in threads:
