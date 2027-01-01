@@ -21,6 +21,7 @@ Skipped cleanly otherwise.
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import hashlib
 import json
@@ -32,6 +33,7 @@ import sqlite3
 import tempfile
 import time
 import unittest
+from pathlib import Path
 
 from vgi.crypto import KeyPair
 from vgi.execution.freshness import FreshnessAuthority
@@ -344,9 +346,7 @@ class OSIsolationTest(unittest.TestCase):
     def _hashes(self) -> dict:
         """Read as root. Excludes -shm, which is a lock table, not stored state."""
         return {
-            name: hashlib.sha256(
-                open(os.path.join(self.secret_dir, name), "rb").read()
-            ).hexdigest()
+            name: hashlib.sha256(Path(self.secret_dir, name).read_bytes()).hexdigest()
             for name in sorted(os.listdir(self.secret_dir))
             if not name.endswith("-shm")
         }
@@ -359,9 +359,9 @@ class OSIsolationTest(unittest.TestCase):
 
         def attack() -> dict:
             def sql(path):
-                conn = sqlite3.connect(path, timeout=1)
-                conn.execute("UPDATE config SET value = 'evil'")
-                conn.commit()
+                with contextlib.closing(sqlite3.connect(path, timeout=1)) as conn:
+                    conn.execute("UPDATE config SET value = 'evil'")
+                    conn.commit()
 
             results = {}
             for path in paths:
@@ -423,6 +423,7 @@ class OSIsolationTest(unittest.TestCase):
                     out[name] = "SUCCEEDED"
                 except OSError as e:
                     out[name] = errno.errorcode[e.errno]
+            s.close()
             return out
 
         self.assertEqual(self._run_as(self.agent_pw, attempt), {"connect": "EACCES", "key": "EACCES"})
