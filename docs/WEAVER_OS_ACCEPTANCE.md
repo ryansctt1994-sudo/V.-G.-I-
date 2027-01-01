@@ -1,7 +1,7 @@
 # VGI against the Weaver OS v0.1 acceptance criteria
 
-**Assurance: HOLD. Every result is local reproduction by the author.** There is no
-CI for this branch and no independent run.
+**Assurance: HOLD. Every result is local reproduction by the author.** None comes
+from CI, which was added later, and there is no independent run.
 
 - Code mapped: `c1c1585`.
 - Criteria: `WEAVER_OS_v0.1_BUILD_SPEC.md` section 12, AC-01 to AC-21.
@@ -85,7 +85,8 @@ credentials still refused them.
 
 ## Verification gaps
 
-- **No CI.** VGI has no workflow, so no commit has ever been tested by GitHub.
+- **No CI results here.** `.github/workflows/vgi-tests.yml` was added after this
+  review.
 - **No independent run** of `5915af7` or anything after it.
 - **Separate-user tests** have only run as root in the author's container.
 - **Durability:** every store sets `synchronous=FULL`, but the tests kill
