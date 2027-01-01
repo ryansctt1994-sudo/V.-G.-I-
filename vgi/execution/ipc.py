@@ -68,13 +68,21 @@ def recv_msg(conn: socket.socket) -> dict:
     return strict_loads(_recv_exactly(conn, length))
 
 
+def exchange(conn: socket.socket, request: dict) -> dict:
+    """Send one request on a connected socket and return its one response."""
+    try:
+        send_msg(conn, request)
+    except BrokenPipeError:
+        pass  # refused and closed before reading; any answer is already waiting
+    return recv_msg(conn)
+
+
 def client_request(sock_path: str, request: dict, *, timeout: float = 10.0) -> dict:
     """Connect to the owner, send one request, return its one response."""
     conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     conn.settimeout(timeout)
     try:
         conn.connect(sock_path)
-        send_msg(conn, request)
-        return recv_msg(conn)
+        return exchange(conn, request)
     finally:
         conn.close()

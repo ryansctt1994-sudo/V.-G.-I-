@@ -140,6 +140,10 @@ Found by probing `d4dc0d6`:
 | A late retry of a committed grant was refused as expired | Returns the original receipt |
 | An expired grant with an undetermined history was refused as expired | `UNKNOWN` |
 
+A client refused before its request was read could crash with `BrokenPipeError`
+instead of seeing the refusal. It surfaced as a rare failure of
+`test_os_isolation` under load and is now pinned by a deterministic test.
+
 Duplicate effects are counted with a database trigger on real writes, because
 repeating a `set` does not show in the stored value. `make test-mutants` removes
 each guard in turn, here and at the JSON boundary, and requires a test to fail.

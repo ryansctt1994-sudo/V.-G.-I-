@@ -32,7 +32,7 @@ import unittest
 from vgi.crypto import KeyPair
 from vgi.execution import owner_service
 from vgi.execution.freshness import FreshnessAuthority
-from vgi.execution.ipc import client_request
+from vgi.execution.ipc import client_request, exchange, send_msg
 from vgi.execution.owner_service import OwnerService
 from vgi.execution.resource_owner import ResourceOwner
 from vgi.governance.grants import GrantAuthority
@@ -169,6 +169,28 @@ class SocketpairIPCTest(_Fixture, unittest.TestCase):
         resp, _ = self._exchange(_frame(json.dumps(self._valid_request()).encode()))
         self.assertEqual(resp["outcome"], "COMMITTED")
         self.assertEqual(self.owner.current_value("log.level"), "debug")
+
+    def test_client_sees_a_refusal_sent_before_its_request_was_read(self) -> None:
+        # The service refuses an unauthorized peer without reading, then closes, so
+        # the client's send can hit a closed socket. The answer is still waiting.
+        client, server = socket.socketpair()
+        client.settimeout(5)
+        try:
+            send_msg(server, {"outcome": "REFUSED"})
+            server.close()
+            self.assertEqual(exchange(client, {"effect": {}}), {"outcome": "REFUSED"})
+        finally:
+            client.close()
+
+    def test_client_reports_a_peer_that_closed_without_answering(self) -> None:
+        client, server = socket.socketpair()
+        client.settimeout(5)
+        try:
+            server.close()
+            with self.assertRaises(ConnectionError):
+                exchange(client, {"effect": {}})
+        finally:
+            client.close()
 
     def test_stalled_peer_times_out(self) -> None:
         service = OwnerService("unused.sock", self.owner, allowed_uids={os.geteuid()})

@@ -23,6 +23,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 from vgi.contracts import canonical
 from vgi.crypto import KeyPair
@@ -522,35 +523,36 @@ class RecoveryValidatorTest(_Base):
 class ExpiryAfterCommitTest(_Base):
     """Expiry limits new authority. It must not misreport what already happened."""
 
-    ttl = 0.2
+    def _later(self):
+        """Move the clock past expiry, without waiting for real time."""
+        later = time.time() + 2 * self.ttl
+        return mock.patch("vgi.execution.resource_owner.time.time", return_value=later)
 
-    def _expired_request(self, world):
+    def _request(self, world):
         p = self._propose()
         token = world.authority.issue(p).to_dict()
         return {"effect": p.effect, "grant_token": token}, token["grant"]["grant_id"]
 
     def test_late_retry_of_a_committed_grant_returns_the_original(self) -> None:
         world = self._open()
-        request, _ = self._expired_request(world)
+        request, _ = self._request(world)
         first = world.owner.redeem_and_apply(request)
-        time.sleep(0.25)
-        self.assertEqual(world.owner.redeem_and_apply(request), first)
+        with self._later():
+            self.assertEqual(world.owner.redeem_and_apply(request), first)
         self.assertEqual(self._writes(), 1)
 
     def test_expired_undetermined_grant_is_unknown_not_refused(self) -> None:
         world = self._open()
-        request, gid = self._expired_request(world)
+        request, gid = self._request(world)
         world.coord.reserve(gid, 1)  # what a crash after reservation leaves behind
-        time.sleep(0.25)
-        with self.assertRaises(RecoveryBlocked):
+        with self._later(), self.assertRaisesRegex(RecoveryBlocked, "expired"):
             world.owner.redeem_and_apply(request)
         self.assertEqual(self._writes(), 0)
 
     def test_expired_unused_grant_is_refused_and_never_reserved(self) -> None:
         world = self._open()
-        request, gid = self._expired_request(world)
-        time.sleep(0.25)
-        with self.assertRaises(AuthorizationError) as ctx:
+        request, gid = self._request(world)
+        with self._later(), self.assertRaises(AuthorizationError) as ctx:
             world.owner.redeem_and_apply(request)
         self.assertNotIsInstance(ctx.exception, RecoveryBlocked)
         self.assertIsNone(world.coord.state(gid))

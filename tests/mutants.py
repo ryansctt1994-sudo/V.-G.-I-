@@ -48,6 +48,7 @@ MUTANTS = [
     ("direct path coerces to str", PROPOSER, "            value=value,", "            value=str(value),"),
     ("ledger ignores rewritten text", LEDGER, '                if canonical(record).decode("utf-8") != record_json:', "                if False:"),
     ("ledger raises on broken text", LEDGER, "            except ValueError:\n                return False", "            except ZeroDivisionError:\n                return False"),
+    ("client loses an early refusal", "vgi/execution/ipc.py", "    except BrokenPipeError:", "    except ZeroDivisionError:"),
     # -- receipt validation (Increment C) --
     ("non-text receipt accepted", STORE, "        if not isinstance(text, str):", "        if False:"),
     ("torn envelope accepted", STORE, "set(doc) != _ENVELOPE", "not set(doc) & _ENVELOPE"),
@@ -96,23 +97,25 @@ def main() -> int:
     base = Path(tempfile.mkdtemp(prefix="vgi-mutants-"))
     os.chmod(base, 0o755)
     todo: queue.Queue = queue.Queue()
-    for m in [("CONTROL (no mutation)", None, None, None), *MUTANTS]:
+    for m in MUTANTS:
         todo.put(m)
     bad: list = []
+    control_failures: list = []
 
     def worker(n: int) -> None:
         tree = base / str(n)
         for part in ("vgi", "apps", "tests"):
             shutil.copytree(ROOT / part, tree / part, ignore=shutil.ignore_patterns("__pycache__"))
+        # Control, in every worker, under the same load: if the unmutated suite can
+        # fail, a "caught" mutant proves nothing.
+        if not run_suite(tree):
+            control_failures.append(n)
+            return
         while True:
             try:
                 name, file, old, new = todo.get_nowait()
             except queue.Empty:
                 return
-            if file is None:
-                if not run_suite(tree):
-                    bad.append(f"{name}: the unmutated suite fails")
-                continue
             source = (tree / file).read_text()
             if source.count(old) != 1:
                 bad.append(f"{name}: source text found {source.count(old)} times in {file}")
@@ -128,8 +131,10 @@ def main() -> int:
     for t in threads:
         t.join()
     shutil.rmtree(base, ignore_errors=True)
-    print("\n".join(bad))
-    print(f"{len(MUTANTS) - sum('CONTROL' not in b for b in bad)}/{len(MUTANTS)} mutants caught")
+    if control_failures:
+        print("INVALID: the unmutated suite failed, so no result here counts")
+        return 1
+    print("\n".join([*bad, f"{len(MUTANTS) - len(bad)}/{len(MUTANTS)} mutants caught"]))
     return 1 if bad else 0
 
 
