@@ -12,7 +12,7 @@ from __future__ import annotations
 import uuid
 from typing import Any, Callable, Optional
 
-from vgi.contracts import Effect, Proposal
+from vgi.contracts import Effect, Proposal, validate_effect
 
 
 class Proposer:
@@ -32,6 +32,7 @@ class Proposer:
             value=value,
             precondition=precondition,
         )
+        validate_effect(effect.to_dict())
         return Proposal(
             proposal_id=f"prop-{uuid.uuid4().hex[:12]}",
             effect=effect.to_dict(),
@@ -46,6 +47,7 @@ class Proposer:
                 "deterministic path, or inject a planner for model-driven plans."
             )
         effect = self._planner(objective)
+        validate_effect(effect.to_dict())
         return Proposal(
             proposal_id=f"prop-{uuid.uuid4().hex[:12]}",
             effect=effect.to_dict(),

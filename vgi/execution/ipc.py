@@ -7,7 +7,8 @@ kernel sees them, which the peer cannot forge.
 
 Two responsibilities live here and nothing else:
 
-* **Framing** — length-prefixed JSON, so messages have exact boundaries.
+* **Framing** — length-prefixed JSON, so messages have exact boundaries. Text is
+  decoded strictly: ambiguous or non-finite JSON is refused here.
 * **Peer credentials** — `peer_credentials` reads the authenticated identity of
   whoever connected.
 
@@ -20,6 +21,8 @@ import json
 import socket
 import struct
 from dataclasses import dataclass
+
+from vgi.contracts import strict_loads
 
 _LEN = struct.Struct("!I")
 _UCRED = struct.Struct("iII")  # struct ucred: pid (int), uid, gid (unsigned)
@@ -40,7 +43,7 @@ def peer_credentials(conn: socket.socket) -> PeerCredentials:
 
 
 def send_msg(conn: socket.socket, obj: dict) -> None:
-    body = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+    body = json.dumps(obj, separators=(",", ":"), allow_nan=False).encode("utf-8")
     if len(body) > _MAX:
         raise ValueError("message too large")
     conn.sendall(_LEN.pack(len(body)) + body)
@@ -62,7 +65,7 @@ def recv_msg(conn: socket.socket) -> dict:
     (length,) = _LEN.unpack(_recv_exactly(conn, _LEN.size))
     if length > _MAX:
         raise ValueError("declared message too large")
-    return json.loads(_recv_exactly(conn, length).decode("utf-8"))
+    return strict_loads(_recv_exactly(conn, length))
 
 
 def client_request(sock_path: str, request: dict, *, timeout: float = 10.0) -> dict:

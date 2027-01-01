@@ -19,10 +19,11 @@ Design rules that make the security properties possible:
 
 from __future__ import annotations
 
-import json
 from dataclasses import asdict, dataclass, field
 from enum import Enum
 from typing import Any, Optional
+
+from vgi.contracts.encoding import canonical
 
 CONTRACT_VERSION = "1.0.0"
 
@@ -40,13 +41,6 @@ class ExecutionOutcome(str, Enum):
     REFUSED = "REFUSED"
     UNKNOWN = "UNKNOWN"
     CONFLICT = "CONFLICT"
-
-
-def canonical(obj: Any) -> bytes:
-    """Deterministic UTF-8 encoding used for every hash and signature."""
-    return json.dumps(
-        obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-    ).encode("utf-8")
 
 
 @dataclass(frozen=True)
@@ -94,10 +88,18 @@ def validate_effect(effect: object) -> None:
     descriptor — an effect names a logical resource and key, never a path the
     resource owner would open. This validator enforces that: any unexpected
     field (e.g. a smuggled "path"/"file"/"fd") is rejected, so path and symlink
-    substitution have no input to attack. Raises ValueError on any violation.
+    substitution have no input to attack.
+
+    This is the one entry point every layer uses (proposer, authority before
+    policy, owner before reservation). `value` must be a string, and
+    `precondition` a string or None: the config resource stores text, so any
+    other type would be converted on write and the signed receipt would no longer
+    describe the stored state. Raises ValueError on any violation.
     """
     if not isinstance(effect, dict):
         raise ValueError("effect must be an object")
+    if any(type(k) is not str for k in effect):
+        raise ValueError("effect field names must be strings")
     keys = set(effect.keys())
     missing = _EFFECT_REQUIRED - keys
     if missing:
@@ -105,9 +107,12 @@ def validate_effect(effect: object) -> None:
     extra = keys - _EFFECT_ALLOWED
     if extra:
         raise ValueError(f"effect has unexpected fields: {sorted(extra)}")
-    for field_name in ("resource", "operation", "key"):
-        if not isinstance(effect[field_name], str):
+    for field_name in ("resource", "operation", "key", "value"):
+        if type(effect[field_name]) is not str:
             raise ValueError(f"effect.{field_name} must be a string")
+    if effect.get("precondition") is not None and type(effect["precondition"]) is not str:
+        raise ValueError("effect.precondition must be a string or None")
+    canonical(effect)  # accepted implies canonicalizable
 
 
 def effect_identity(effect: dict) -> str:

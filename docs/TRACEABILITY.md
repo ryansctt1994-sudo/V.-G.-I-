@@ -63,8 +63,7 @@ what happened to both grants. Implemented and tested in
 | Concurrent replacements apply at most once | `...concurrent_replacements_apply_at_most_once` |
 | Resolution survives a crash before it is recorded | `...resolution_is_reasserted_after_crash_before_record` |
 
-Not addressed by this increment (still open, see below): JSON hardening (Priority
-2), ledger↔broker integration (Priority 4), and the "expect-absent" precondition
+Not addressed by this increment (still open, see below): ledger↔broker integration (Priority 4), and the "expect-absent" precondition
 gap.
 
 ## Adversarial regression tests (SEC-###)
@@ -91,7 +90,7 @@ gap.
 | SEC-018 | Mandatory dependency missing | ✓ | `test_verification::...missing_mandatory_dependency_blocks` |
 | SEC-019 | Unauthorized policy amendment | ✗ | governance registry (GOV) not yet built |
 | SEC-020 | Tool delegates stronger capability | ✗ | capability attenuator (PRIV-01) not yet built |
-| SEC-021 | Malformed structured input | ◑ | `test_input_hardening` (effect shape) + `test_ipc_robustness` (envelope, framing, encoding, non-objects, stalls); raw-JSON duplicate keys and NaN/Infinity still accepted by the parser ✗ |
+| SEC-021 | Malformed structured input | ✓* | `test_json_boundary` (duplicate keys at any depth, NaN/Infinity, `1e400` overflow, surrogates, nesting; native objects refused by proposer, authority-before-policy and owner-before-reservation) + `test_ipc_robustness` + `test_input_hardening`. *Self-verified only. JSON text is decoded strictly at the IPC boundary and in ledger verification; the owner and receipt store still read back their own stored receipts with the plain decoder. |
 | SEC-022 | Shell metacharacters in parameters | ✗ | no shell surface yet; N/A until one exists |
 | SEC-023 | Unauthorized outcome query | ✗ | outcome query API not yet built |
 | SEC-024 | External confirmation unavailable | ✓ | `test_outcomes::...unavailable_is_unknown_not_committed` |
@@ -110,6 +109,23 @@ gap.
 | SEP-01 | Alignment / confidence / proof can't grant permission | ✓ | verification result never touches authorization |
 | PRIV-01 | Delegation cannot expand privileges | ✗ | capability attenuator not yet built |
 | GOV-01..03 | Governance self-relaxation / immutability / detectability | ✗ | governance registry not yet built |
+
+## Reviewer Priority 2 — JSON trust boundary (self-verified, not yet reviewed)
+
+Found by probing `36acf75`, beyond the duplicate-key and NaN cases already known:
+
+| Behaviour at `36acf75` | Now |
+|---|---|
+| Value `5`, `1.5` or `true`: signed receipt said `5`, the TEXT column stored `"5"`, and the witness distrusted a genuine receipt | Refused by every layer: config values must be strings |
+| Value `[1]`, `{}` or `2**70`: authority signed it, then the owner failed after reserving, leaving a permanently blocked grant | Refused before policy and before signing |
+| `null` value: indistinguishable from an absent key | Refused |
+| Ledger text rewritten with a duplicate key and the same last value: chain still verified | Detected |
+| Ledger text that is not JSON: `verify_chain` raised | Returns false |
+
+The canonical byte contract is written down in `vgi/contracts/encoding.py` and
+pinned by golden vectors that also pass on the old encoder, so encodings of
+still-accepted values did not change. It is deterministic for this
+implementation, not RFC 8785.
 
 ## Definition of Done (milestone)
 
@@ -174,8 +190,6 @@ Prior chat summaries overstated a few things; corrected here and in the threat m
   separate trust boundary from the ledger, not provided by it.
 - Governance registry + amendment control (GOV-01..03, SEC-019).
 - Capability attenuator (PRIV-01, SEC-020).
-- Broader input hardening at the trust boundary: raw-JSON duplicate keys,
-  NaN/Infinity, rejected before policy/verify/execute (reviewer Priority 2).
 - Ledger↔broker integration: how receipts reach the ledger after commit and how a
   retry handles interrupted publication (reviewer Priority 4).
 - "Expect-absent" preconditions, and an operation to formally close a resolved

@@ -30,7 +30,7 @@ import hashlib
 import sqlite3
 from dataclasses import dataclass
 
-from vgi.contracts import canonical
+from vgi.contracts import canonical, strict_loads
 
 GENESIS = "0" * 64
 
@@ -101,14 +101,18 @@ class HashLedger:
         """Recompute the whole chain from genesis. Catches in-place tampering,
         deletion, and reordering — but not a fully recomputed rewrite."""
         prev_hash = GENESIS
-        import json
 
         for seq, stored_prev, stored_entry, record_json in self._conn.execute(
             "SELECT seq, prev_hash, entry_hash, record_json FROM ledger ORDER BY seq ASC"
         ):
             if stored_prev != prev_hash:
                 return False
-            record = json.loads(record_json)
+            try:
+                record = strict_loads(record_json)
+                if canonical(record).decode("utf-8") != record_json:
+                    return False  # stored text is not what append() wrote
+            except ValueError:
+                return False
             if _hash_entry(prev_hash, seq, record) != stored_entry:
                 return False
             prev_hash = stored_entry

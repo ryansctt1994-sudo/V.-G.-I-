@@ -88,6 +88,9 @@ These are explicit so no result is read as more than it is:
     enforced compare-and-set, link only to a genuinely unresolved grant, durable
     resolution record; the original stays blocked / `UNKNOWN`.
     → `test_replacement_governance`
+13. **Ambiguous or non-canonicalizable input is refused early.** One validator
+    runs in the proposer, in the authority before policy, and in the owner before
+    reservation; JSON text from a peer is decoded strictly. → `test_json_boundary`
 
 ### Audited input inventory (basis for the path-substitution claim)
 

@@ -33,6 +33,16 @@ class HashLedgerTest(unittest.TestCase):
         side.close()
         self.assertFalse(self.ledger.verify_chain())
 
+    def test_ambiguous_or_broken_stored_text_is_detected(self) -> None:
+        # Same last-wins value, different stored text; then text that is not JSON.
+        for text in ('{"event":"x","event":"e2","n":2}', '{"event": "e2","n":2}', "{broken"):
+            with self.subTest(text=text):
+                side = sqlite3.connect(self.path, timeout=30)
+                side.execute("UPDATE ledger SET record_json = ? WHERE seq = 3", (text,))
+                side.commit()
+                side.close()
+                self.assertFalse(self.ledger.verify_chain())
+
     def test_deletion_is_detected(self) -> None:
         side = sqlite3.connect(self.path, timeout=30)
         side.execute("DELETE FROM ledger WHERE seq = 3")

@@ -19,7 +19,7 @@ import time
 import uuid
 from dataclasses import dataclass
 
-from vgi.contracts import Grant, Proposal, canonical, effect_identity
+from vgi.contracts import Grant, Proposal, canonical, effect_identity, validate_effect
 from vgi.crypto import KeyPair, VerifyKey
 from vgi.governance.policy import PolicyDecision, PolicyService
 
@@ -83,6 +83,13 @@ class GrantAuthority:
         earlier unresolved grant: it gets its own fresh policy decision, and it
         MUST carry a current-state precondition so it cannot overwrite a newer
         update (the owner enforces this too)."""
+        # Before policy sees it: policy must never decide on, nor this key sign, an
+        # effect the owner would refuse.
+        try:
+            validate_effect(proposal.effect)
+        except ValueError as e:
+            raise GrantError(f"invalid effect: {e}") from e
+
         decision: PolicyDecision = self._policy.evaluate(proposal)
         if not decision.allowed:
             raise GrantError(f"policy denied: {decision.reason}")
