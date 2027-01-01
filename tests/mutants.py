@@ -22,6 +22,7 @@ ENC, SCHEMA = "vgi/contracts/encoding.py", "vgi/contracts/schema.py"
 STORE, BROKER = "vgi/evidence/receipts.py", "vgi/execution/broker.py"
 OWNER, PROPOSER = "vgi/execution/resource_owner.py", "vgi/intelligence/proposer.py"
 LEDGER = "vgi/evidence/ledger.py"
+COORD, SERVICE = "vgi/execution/freshness.py", "vgi/execution/owner_service.py"
 
 # (what is broken, file, exact source, replacement)
 MUTANTS = [
@@ -80,6 +81,16 @@ MUTANTS = [
     ("expiry not enforced", OWNER, "        if expired:\n", "        if False:\n"),
     ("expired undetermined grant refused", OWNER, "            if self._freshness.state(grant_id) == PENDING:\n                raise RecoveryBlocked(\n                    \"grant expired", "            if False:\n                raise RecoveryBlocked(\n                    \"grant expired"),
     ("late retry of a commit refused", OWNER, '            expired = time.time() > float(grant["expires_at"])\n', '            expired = time.time() > float(grant["expires_at"])\n            if expired:\n                raise AuthorizationError("grant has expired")\n'),
+    # -- one proposal, one effect --
+    ("grant does not carry its proposal", "vgi/governance/grants.py", "            proposal_id=proposal.proposal_id,\n", ""),
+    ("authority accepts a missing proposal id", "vgi/governance/grants.py", "        if type(proposal.proposal_id) is not str or not proposal.proposal_id:", "        if False:"),
+    ("new grant re-runs a committed proposal", OWNER, '"WHERE grant_id = ? OR proposal_id = ?",\n            (grant_id, proposal_id),', '"WHERE grant_id = ?",\n            (grant_id,),'),
+    ("new grant escapes UNKNOWN", COORD, '"SELECT state FROM grants WHERE grant_id = ? OR proposal_id = ?",\n                (grant_id, proposal_id),', '"SELECT state FROM grants WHERE grant_id = ?",\n                (grant_id,),'),
+    ("proposal id reused for another effect", OWNER, "        if row[0] != effect_identity(effect):", "        if False:"),
+    ("the racing grant is marked, not the committed one", OWNER, '        grant_id = signed.receipt["grant_id"]\n', ""),
+    ("rerun cannot publish its original receipt", BROKER, 'grant_id=receipt.receipt["grant_id"],', 'grant_id=grant.grant["grant_id"],'),
+    ("owner accepts a grant naming no proposal", OWNER, "            if type(proposal_id) is not str or not proposal_id:", "            if False:"),
+    ("socket open to every local user", SERVICE, "            os.chmod(self._sock_path, 0o600)", "            os.chmod(self._sock_path, 0o777)"),
 ]
 
 

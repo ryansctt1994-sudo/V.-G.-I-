@@ -115,6 +115,7 @@ class ReplacementGovernanceTest(unittest.TestCase):
             effect=dict(proposal.effect),  # precondition is None
             freshness_seq=999,
             policy_decision_id="dec-x",
+            proposal_id="prop-handmade",
             issued_at=time.time(),
             expires_at=time.time() + 300,
             supersedes=orig,

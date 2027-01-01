@@ -78,7 +78,12 @@ class OwnerService:
         resource_owner: ResourceOwner,
         *,
         allowed_uids: Iterable[int],
+        socket_gid: int | None = None,
     ):
+        """`socket_gid` is the group allowed to connect (the owner must belong to it).
+        Without one, only the owner's own user can. Connecting is not permission:
+        `allowed_uids` is still checked against the kernel's peer credentials."""
+        self._socket_gid = socket_gid
         self._sock_path = sock_path
         self._owner = resource_owner
         self._allowed = set(allowed_uids)
@@ -172,7 +177,11 @@ class OwnerService:
         if os.path.exists(self._sock_path):
             os.unlink(self._sock_path)
         srv.bind(self._sock_path)
-        os.chmod(self._sock_path, 0o777)  # peers may connect; auth is via SO_PEERCRED
+        if self._socket_gid is None:
+            os.chmod(self._sock_path, 0o600)
+        else:
+            os.chown(self._sock_path, -1, self._socket_gid)
+            os.chmod(self._sock_path, 0o660)
         srv.listen(16)
         srv.settimeout(0.2)
         try:

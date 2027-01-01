@@ -15,17 +15,20 @@ control the owner's uid or the kernel):
   EXE-02   authenticated IPC                             -> only allowed uid acts
   AUT      effect binding over the wire                  -> wrong-effect refused
 
-Requires root (to drop into two different uids) and two distinct non-root users.
+Requires root (to drop into other uids) and three distinct non-root users.
 Skipped cleanly otherwise.
 """
 
 from __future__ import annotations
 
+import errno
+import hashlib
 import json
 import os
 import pwd
 import shutil
 import socket
+import sqlite3
 import tempfile
 import time
 import unittest
@@ -39,7 +42,7 @@ from vgi.governance.policy import default_config_policy
 from vgi.intelligence.proposer import Proposer
 
 
-def _pick_two_nonroot_users():
+def _pick_three_nonroot_users():
     candidates = ["nobody", "ubuntu", "claude", "daemon", "bin"]
     found = []
     for name in candidates:
@@ -49,25 +52,26 @@ def _pick_two_nonroot_users():
             continue
         if pw.pw_uid != 0 and pw.pw_uid not in [u.pw_uid for u in found]:
             found.append(pw)
-        if len(found) == 2:
-            return found[0], found[1]
+        if len(found) == 3:
+            return tuple(found)
     return None
 
 
-def _drop_privs(uid: int, gid: int) -> None:
-    os.setgroups([])
+def _drop_privs(uid: int, gid: int, groups=()) -> None:
+    os.setgroups(list(groups))
     os.setgid(gid)
     os.setuid(uid)
 
 
 ROOT = os.geteuid() == 0
-USERS = _pick_two_nonroot_users()
+USERS = _pick_three_nonroot_users()
 
 
-@unittest.skipUnless(ROOT and USERS, "needs root and two non-root users")
+@unittest.skipUnless(ROOT and USERS, "needs root and three non-root users")
 class OSIsolationTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.owner_pw, self.req_pw = USERS
+        # owner = resource owner, req = allowed requester, agent = anyone else
+        self.owner_pw, self.req_pw, self.agent_pw = USERS
         self.base = tempfile.mkdtemp(prefix="vgi-os-")
         # mkdtemp is 0700 (root-owned). Make the base traversable by others so the
         # owner uid can reach secret/ and the requester uid can reach sock/; the
@@ -120,14 +124,19 @@ class OSIsolationTest(unittest.TestCase):
         pid = os.fork()
         if pid == 0:  # child -> becomes the owner
             try:
-                _drop_privs(self.owner_pw.pw_uid, self.owner_pw.pw_gid)
+                _drop_privs(
+                    self.owner_pw.pw_uid, self.owner_pw.pw_gid, [self.req_pw.pw_gid]
+                )
                 owner = build_owner(
                     self.secret_dir,
                     resource_db=self.resource_db,
                     freshness_db=self.freshness_db,
                 )
                 service = OwnerService(
-                    self.sock_path, owner, allowed_uids={self.req_pw.pw_uid}
+                    self.sock_path,
+                    owner,
+                    allowed_uids={self.req_pw.pw_uid},
+                    socket_gid=self.req_pw.pw_gid,
                 )
                 service.serve_forever()
             except BaseException as e:  # pragma: no cover - diagnostic path
@@ -165,12 +174,15 @@ class OSIsolationTest(unittest.TestCase):
         return proposal, token
 
     def _run_as_requester(self, fn) -> dict:
+        return self._run_as(self.req_pw, fn)
+
+    def _run_as(self, pw, fn) -> dict:
         r, w = os.pipe()
         pid = os.fork()
         if pid == 0:  # child -> becomes the requester
             os.close(r)
             try:
-                _drop_privs(self.req_pw.pw_uid, self.req_pw.pw_gid)
+                _drop_privs(pw.pw_uid, pw.pw_gid)
                 result = fn()
             except BaseException as e:  # pragma: no cover
                 result = {"child_error": repr(e)}
@@ -319,6 +331,103 @@ class OSIsolationTest(unittest.TestCase):
 
         resp = self._run_as_requester(act)
         self.assertEqual(resp["outcome"], "REFUSED")
+
+    # -- Weaver OS acceptance criteria, with three real users ---------------
+
+    def _request(self, value: str) -> dict:
+        proposal, grant = self._issue_grant("log.level", value)
+        return {"effect": proposal.effect, "grant_token": grant.to_dict()}
+
+    def _send(self, request: dict) -> dict:
+        return self._run_as_requester(lambda: client_request(self.sock_path, request))
+
+    def _hashes(self) -> dict:
+        """Read as root. Excludes -shm, which is a lock table, not stored state."""
+        return {
+            name: hashlib.sha256(
+                open(os.path.join(self.secret_dir, name), "rb").read()
+            ).hexdigest()
+            for name in sorted(os.listdir(self.secret_dir))
+            if not name.endswith("-shm")
+        }
+
+    def test_ac17_no_other_user_can_touch_protected_files(self) -> None:
+        self.assertEqual(self._send(self._request("one"))["outcome"], "COMMITTED")
+        before = self._hashes()
+        self.assertGreaterEqual(len(before), 3)  # both databases and the key file
+        paths = [os.path.join(self.secret_dir, name) for name in before]
+
+        def attack() -> dict:
+            def sql(path):
+                conn = sqlite3.connect(path, timeout=1)
+                conn.execute("UPDATE config SET value = 'evil'")
+                conn.commit()
+
+            results = {}
+            for path in paths:
+                for name, act in {
+                    "read": lambda p: open(p, "rb").close(),
+                    "write": lambda p: open(p, "r+b").close(),
+                    "unlink": os.unlink,
+                    "rename": lambda p: os.rename(p, p + ".x"),
+                    "sqlite": sql,
+                }.items():
+                    try:
+                        act(path)
+                        results[f"{name} {os.path.basename(path)}"] = "SUCCEEDED"
+                    except OSError as e:
+                        results[f"{name} {os.path.basename(path)}"] = errno.errorcode[e.errno]
+                    except sqlite3.OperationalError as e:
+                        results[f"{name} {os.path.basename(path)}"] = str(e)
+            return results
+
+        for pw in (self.req_pw, self.agent_pw):
+            with self.subTest(user=pw.pw_name):
+                results = self._run_as(pw, attack)
+                self.assertEqual(len(results), 5 * len(paths))
+                self.assertEqual(
+                    set(results.values()), {"EACCES", "unable to open database file"}, results
+                )
+        self.assertEqual(self._hashes(), before)
+        self.assertEqual(self._send(self._request("two"))["outcome"], "COMMITTED")  # control
+
+    def test_ac16_requester_cannot_reach_a_commit_without_a_grant(self) -> None:
+        good = self._request("good")
+        self.assertEqual(self._send(self._request("first"))["outcome"], "COMMITTED")
+        before = self._hashes()
+        forged = json.loads(json.dumps(good))
+        forged["grant_token"]["signature"] = KeyPair.generate().sign(b"x")
+        for name, bad in {
+            "internal method name": {"op": "_redeem_locked", "effect": good["effect"]},
+            "extra opcode on a valid request": {**good, "op": "mark_committed"},
+            "no grant": {"effect": good["effect"]},
+            "forged signature": forged,
+        }.items():
+            with self.subTest(case=name):
+                self.assertEqual(self._send(bad)["outcome"], "REFUSED")
+        self.assertEqual(self._hashes(), before)
+        self.assertEqual(self._send(good)["outcome"], "COMMITTED")  # control
+
+    def test_ac18_an_unlisted_user_cannot_connect_or_read_the_key(self) -> None:
+        keyfile = os.path.join(self.secret_dir, "owner_keys.json")
+
+        def attempt() -> dict:
+            out = {}
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            for name, act in {
+                "connect": lambda: s.connect(self.sock_path),
+                "key": lambda: open(keyfile).close(),
+            }.items():
+                try:
+                    act()
+                    out[name] = "SUCCEEDED"
+                except OSError as e:
+                    out[name] = errno.errorcode[e.errno]
+            return out
+
+        self.assertEqual(self._run_as(self.agent_pw, attempt), {"connect": "EACCES", "key": "EACCES"})
+        # Control: the listed requester can connect, but still cannot read the key.
+        self.assertEqual(self._run_as_requester(attempt), {"connect": "SUCCEEDED", "key": "EACCES"})
 
 
 if __name__ == "__main__":

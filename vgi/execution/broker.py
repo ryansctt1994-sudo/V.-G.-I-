@@ -29,9 +29,9 @@ from vgi.governance.grants import GrantAuthority, GrantToken
 class PublicationPending(Exception):
     """The redemption COMMITTED, but its receipt is not in the evidence store.
 
-    Do not submit the proposal again: that would be a new attempt under a new
-    grant. Fix the evidence store and run `recover_publications`. `receipt` is the
-    original; its outcome says whether the change was applied or rejected.
+    Fix the evidence store, then run `recover_publications` or the same proposal
+    again; neither applies the change twice. `receipt` is the original; its outcome
+    says whether the change was applied or rejected.
     """
 
     def __init__(self, receipt: SignedReceipt):
@@ -138,7 +138,9 @@ class Broker:
         try:
             self._receipts.publish(
                 canonical(receipt.to_dict()).decode("utf-8"),
-                grant_id=grant.grant["grant_id"],
+                # Rerunning a proposal returns its original receipt, which names the
+                # grant that committed, not the one just issued.
+                grant_id=receipt.receipt["grant_id"],
                 effect_id=grant.grant["effect_id"],
             )
         except Exception as e:

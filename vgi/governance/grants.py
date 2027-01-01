@@ -89,6 +89,8 @@ class GrantAuthority:
             validate_effect(proposal.effect)
         except ValueError as e:
             raise GrantError(f"invalid effect: {e}") from e
+        if type(proposal.proposal_id) is not str or not proposal.proposal_id:
+            raise GrantError("a proposal must have an id")
 
         decision: PolicyDecision = self._policy.evaluate(proposal)
         if not decision.allowed:
@@ -114,6 +116,7 @@ class GrantAuthority:
             issued_at=now,
             expires_at=now + self._ttl,
             supersedes=supersedes,
+            proposal_id=proposal.proposal_id,
         )
         signature = self._key.sign(canonical(grant.to_dict()))
         return GrantToken(

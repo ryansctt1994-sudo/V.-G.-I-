@@ -49,6 +49,7 @@ class FreshnessAuthority:
         self._path = db_path
         self._conn = sqlite3.connect(db_path, timeout=30)
         self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.execute("PRAGMA synchronous=FULL")
         self._conn.execute("PRAGMA busy_timeout=30000")
         self._conn.execute("CREATE TABLE IF NOT EXISTS issued (seq INTEGER PRIMARY KEY)")
         self._conn.execute(
@@ -56,7 +57,8 @@ class FreshnessAuthority:
             "  grant_id TEXT PRIMARY KEY,"
             "  seq INTEGER NOT NULL,"
             "  state TEXT NOT NULL,"
-            "  updated_at REAL NOT NULL"
+            "  updated_at REAL NOT NULL,"
+            "  proposal_id TEXT NOT NULL UNIQUE"
             ")"
         )
         self._conn.execute(
@@ -99,9 +101,12 @@ class FreshnessAuthority:
 
     # -- reservation protocol (called by the resource owner) ----------------
 
-    def reserve(self, grant_id: str, seq: int) -> ReserveResult:
+    def reserve(self, grant_id: str, seq: int, proposal_id: str) -> ReserveResult:
         """Atomically: refuse if revoked; report existing state if any; else
-        record PENDING. This transaction is the authorization cutoff."""
+        record PENDING. This transaction is the authorization cutoff.
+
+        "Existing" means this grant OR any other grant for the same proposal, so a
+        fresh grant cannot be used to escape an UNKNOWN or rolled-back attempt."""
         cur = self._conn.cursor()
         cur.execute("BEGIN IMMEDIATE")
         try:
@@ -111,14 +116,16 @@ class FreshnessAuthority:
                 self._conn.rollback()
                 return "revoked"
             row = cur.execute(
-                "SELECT state FROM grants WHERE grant_id = ?", (grant_id,)
+                "SELECT state FROM grants WHERE grant_id = ? OR proposal_id = ?",
+                (grant_id, proposal_id),
             ).fetchone()
             if row is not None:
                 self._conn.rollback()
                 return row[0]
             cur.execute(
-                "INSERT INTO grants (grant_id, seq, state, updated_at) VALUES (?, ?, ?, ?)",
-                (grant_id, seq, PENDING, time.time()),
+                "INSERT INTO grants (grant_id, seq, state, updated_at, proposal_id) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (grant_id, seq, PENDING, time.time(), proposal_id),
             )
             cur.execute("UPDATE meta SET v = MAX(v, ?) WHERE k = 'high_water'", (seq,))
             self._conn.commit()
@@ -127,13 +134,14 @@ class FreshnessAuthority:
             self._conn.rollback()
             raise
 
-    def mark_committed(self, grant_id: str, seq: int = 0) -> None:
+    def mark_committed(self, grant_id: str, proposal_id: str) -> None:
         """Record that the resource commit for this grant happened. Idempotent."""
         self._conn.execute(
-            "INSERT INTO grants (grant_id, seq, state, updated_at) VALUES (?, ?, ?, ?) "
+            "INSERT INTO grants (grant_id, seq, state, updated_at, proposal_id) "
+            "VALUES (?, 0, ?, ?, ?) "
             "ON CONFLICT(grant_id) DO UPDATE SET state = excluded.state, "
             "updated_at = excluded.updated_at",
-            (grant_id, seq, COMMITTED, time.time()),
+            (grant_id, COMMITTED, time.time(), proposal_id),
         )
         self._conn.commit()
 

@@ -544,7 +544,8 @@ class ExpiryAfterCommitTest(_Base):
     def test_expired_undetermined_grant_is_unknown_not_refused(self) -> None:
         world = self._open()
         request, gid = self._request(world)
-        world.coord.reserve(gid, 1)  # what a crash after reservation leaves behind
+        proposal_id = request["grant_token"]["grant"]["proposal_id"]
+        world.coord.reserve(gid, 1, proposal_id)  # what a crash after reservation leaves behind
         with self._later(), self.assertRaisesRegex(RecoveryBlocked, "expired"):
             world.owner.redeem_and_apply(request)
         self.assertEqual(self._writes(), 0)

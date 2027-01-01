@@ -81,6 +81,7 @@ class ReceiptStore:
         self._crash_hook = crash_hook  # crash_hook(boundary), for recovery tests
         self._conn = sqlite3.connect(db_path, timeout=30)
         self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.execute("PRAGMA synchronous=FULL")
         self._conn.execute(
             "CREATE TABLE IF NOT EXISTS receipts ("
             "  receipt_id TEXT PRIMARY KEY,"

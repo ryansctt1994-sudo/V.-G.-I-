@@ -169,6 +169,9 @@ class Grant:
     # A replacement must carry a current-state precondition; the owner enforces
     # that. `supersedes` is part of the signed body. None for an ordinary grant.
     supersedes: Optional[str] = None
+    # The proposal this grant was issued for. Signed, and required by the owner:
+    # one proposal has at most one effect, however many grants are issued for it.
+    proposal_id: Optional[str] = None
 
     def to_dict(self) -> dict:
         return asdict(self)

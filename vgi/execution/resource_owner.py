@@ -13,9 +13,10 @@ Redemption protocol
 All verification happens before anything is written. Then, holding the resource
 database's write lock (BEGIN IMMEDIATE):
 
-1. If this grant already has a local redemption record, return the stored
-   receipt (idempotent retry; concurrent racers land here too).
-2. Reserve the grant in the independent coordination store. That one atomic
+1. If this grant, or its proposal under any other grant, already has a local
+   redemption record, return the stored receipt (idempotent retry; concurrent
+   racers land here too).
+2. Reserve the grant and its proposal in the independent coordination store. That one atomic
    transaction is the authorization cutoff: it refuses a revoked grant, and it
    reports any earlier reservation:
      * COMMITTED, but no local record -> the resource was rolled back: refuse.
@@ -84,6 +85,7 @@ class ResourceOwner:
         self._crash_hook = crash_hook
         self._conn = sqlite3.connect(db_path, timeout=30)
         self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.execute("PRAGMA synchronous=FULL")
         self._conn.execute("PRAGMA busy_timeout=30000")
         self._conn.execute(
             "CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT)"
@@ -93,7 +95,8 @@ class ResourceOwner:
             "  grant_id TEXT PRIMARY KEY,"
             "  effect_id TEXT NOT NULL,"
             "  receipt_json TEXT NOT NULL,"
-            "  supersedes TEXT"
+            "  supersedes TEXT,"
+            "  proposal_id TEXT NOT NULL UNIQUE"
             ")"
         )
         self._conn.commit()
@@ -117,12 +120,12 @@ class ResourceOwner:
         import json
 
         rows = self._conn.execute(
-            "SELECT grant_id, supersedes, receipt_json FROM redemptions"
+            "SELECT grant_id, supersedes, receipt_json, proposal_id FROM redemptions"
         ).fetchall()
         reconciled = 0
-        for grant_id, supersedes, receipt_json in rows:
+        for grant_id, supersedes, receipt_json, proposal_id in rows:
             if self._freshness.state(grant_id) != COMMITTED:
-                self._freshness.mark_committed(grant_id)
+                self._freshness.mark_committed(grant_id, proposal_id)
                 reconciled += 1
             if supersedes:
                 outcome = json.loads(receipt_json)["receipt"]["outcome"]
@@ -231,6 +234,9 @@ class ResourceOwner:
             grant_id = grant["grant_id"]
             seq = int(grant["freshness_seq"])
             supersedes = grant.get("supersedes")
+            proposal_id = grant.get("proposal_id")
+            if type(proposal_id) is not str or not proposal_id:
+                raise AuthorizationError("grant does not name its proposal")
         except AuthorizationError:
             raise
         except (KeyError, TypeError, ValueError, AttributeError) as e:
@@ -244,11 +250,9 @@ class ResourceOwner:
             )
 
         # Fast path for honest retries (re-checked under the lock below).
-        existing = self._conn.execute(
-            "SELECT receipt_json FROM redemptions WHERE grant_id = ?", (grant_id,)
-        ).fetchone()
+        existing = self._recorded(grant_id, proposal_id, effect)
         if existing is not None:
-            return SignedReceipt(**json.loads(existing[0]))
+            return existing
 
         # Expiry limits NEW authority, so it is checked only now: a late retry of a
         # committed grant has already been given its original receipt, and an
@@ -263,10 +267,13 @@ class ResourceOwner:
 
         self._crash("before_transaction")
 
-        signed = self._redeem_locked(effect, grant_id, seq, supersedes)
+        signed = self._redeem_locked(effect, grant_id, seq, supersedes, proposal_id)
 
         self._crash("after_commit")
-        self._freshness.mark_committed(grant_id, seq)
+        # If a racer committed this proposal under another grant, the receipt names
+        # that grant: it is the one that committed.
+        grant_id = signed.receipt["grant_id"]
+        self._freshness.mark_committed(grant_id, proposal_id)
         # Record the resolution AFTER the commit; recover() re-asserts it if we
         # crash here. It never changes the superseded grant's own state.
         if supersedes is not None:
@@ -277,8 +284,22 @@ class ResourceOwner:
 
     # -- internals ----------------------------------------------------------
 
+    def _recorded(self, grant_id: str, proposal_id: str, effect: dict):
+        """The original receipt if this grant, or this proposal under any grant, was
+        already redeemed here. One proposal id naming two effects is a conflict."""
+        row = self._conn.execute(
+            "SELECT effect_id, receipt_json FROM redemptions "
+            "WHERE grant_id = ? OR proposal_id = ?",
+            (grant_id, proposal_id),
+        ).fetchone()
+        if row is None:
+            return None
+        if row[0] != effect_identity(effect):
+            raise AuthorizationError("proposal was already redeemed for a different effect")
+        return SignedReceipt(**json.loads(row[1]))
+
     def _redeem_locked(
-        self, effect: dict, grant_id: str, seq: int, supersedes: str | None = None
+        self, effect: dict, grant_id: str, seq: int, supersedes: str | None, proposal_id: str
     ) -> SignedReceipt:
         key = effect["key"]
         new_value = effect["value"]
@@ -289,12 +310,10 @@ class ResourceOwner:
         cur.execute("BEGIN IMMEDIATE")
         try:
             # (1) Already redeemed here (honest retry, or a racer won).
-            dup = cur.execute(
-                "SELECT receipt_json FROM redemptions WHERE grant_id = ?", (grant_id,)
-            ).fetchone()
+            dup = self._recorded(grant_id, proposal_id, effect)
             if dup is not None:
                 self._conn.commit()
-                return SignedReceipt(**json.loads(dup[0]))
+                return dup
 
             # (1b) A replacement may only supersede a grant that is actually
             # unresolved here: known to the coordination store, with no local
@@ -312,17 +331,17 @@ class ResourceOwner:
 
             # (2) Authorization cutoff: atomic revocation check + reservation in the
             # coordination store, outside the resource's rollback boundary.
-            reservation = self._freshness.reserve(grant_id, seq)
+            reservation = self._freshness.reserve(grant_id, seq, proposal_id)
             if reservation == "revoked":
                 raise AuthorizationError("grant has been revoked")
             if reservation == COMMITTED:
                 raise AuthorizationError(
-                    "grant committed per coordination store but absent locally; "
+                    "grant or proposal committed per coordination store but absent locally; "
                     "resource state was rolled back - refusing replay"
                 )
             if reservation == PENDING:
                 raise RecoveryBlocked(
-                    "grant was reserved but has no local record: prior execution "
+                    "grant or proposal was reserved but has no local record: prior execution "
                     "cannot be determined; refusing to re-execute (outcome UNKNOWN)"
                 )
 
@@ -358,9 +377,9 @@ class ResourceOwner:
             )
             signed = self._sign_receipt(receipt)
             cur.execute(
-                "INSERT INTO redemptions (grant_id, effect_id, receipt_json, supersedes) "
-                "VALUES (?, ?, ?, ?)",
-                (grant_id, eid, json.dumps(signed.to_dict()), supersedes),
+                "INSERT INTO redemptions (grant_id, effect_id, receipt_json, supersedes, proposal_id) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (grant_id, eid, json.dumps(signed.to_dict()), supersedes, proposal_id),
             )
             self._conn.commit()
             return signed

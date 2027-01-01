@@ -82,6 +82,7 @@ class DirectWriteDenialTest(unittest.TestCase):
             effect=dict(proposal.effect),
             freshness_seq=1,
             policy_decision_id="dec-forged",
+            proposal_id="prop-handmade",
             issued_at=time.time(),
             expires_at=time.time() + 300,
         )

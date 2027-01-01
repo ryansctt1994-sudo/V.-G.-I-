@@ -232,6 +232,7 @@ class SharedValidationTest(unittest.TestCase):
             effect=eff,
             freshness_seq=1,
             policy_decision_id="d",
+            proposal_id="prop-handmade",
             issued_at=time.time(),
             expires_at=NAN,
         ).to_dict()
