@@ -49,6 +49,13 @@ signs the exact same bytes.
   `sha256(canonical(core_fields))`. Policy approves an identity; the grant binds
   to it; the resource owner applies only the effect whose identity matches.
   "Approximately the approved change" does not exist.
+  **Breaking change:** `value` must be a string, and `precondition` a string or
+  null. Callers that sent `5` must send `"5"`. Anything else is refused before
+  policy and before signing, and is never converted. The config column is SQLite
+  `TEXT`, so a typed value would be stored as something other than what the
+  receipt says. Typed values would be a separate, versioned schema with its own
+  tagged encoding and round-trip tests. `contract_version` still reads `1.0.0`:
+  no component checks that field today, so changing it would enforce nothing.
 - **`Proposal`** — intelligence → authorization. No signature, no power.
 - **`Grant`** / **`GrantToken`** — authorization → execution. Signed. Carries the
   effect, its identity, a freshness sequence, a policy decision id, and expiry.

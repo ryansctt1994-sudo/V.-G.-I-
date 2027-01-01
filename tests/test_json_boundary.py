@@ -161,17 +161,34 @@ class SharedValidationTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     validate_effect(bad)
 
-    def test_proposer_rejects(self) -> None:
-        for bad in (NAN, INF, 5, True, None, ["x"], "\ud800"):
-            with self.subTest(value=repr(bad)):
+    def test_non_strings_are_refused_not_coerced_on_both_proposer_paths(self) -> None:
+        # Approved breaking change: config values are strings only, and nothing is
+        # converted on the caller's behalf. The planner path is where a model plugs
+        # in, so its output is equally untrusted.
+        for bad in (5, 2**70, True, False, 1.5, NAN, INF, ["x"], {"a": "b"}, None, "\ud800"):
+            planned = Proposer(
+                planner=lambda _, bad=bad: Effect("config", "set", "log.level", bad)
+            )
+            with self.subTest(path="direct", value=repr(bad)):
                 with self.assertRaises(ValueError):
                     self.sys.proposer.propose_config_change("log.level", bad)
+            with self.subTest(path="planner", value=repr(bad)):
+                with self.assertRaises(ValueError):
+                    planned.plan("raise verbosity")
 
-    def test_planner_output_is_validated_too(self) -> None:
-        # The planner is where a model plugs in; its output is equally untrusted.
-        proposer = Proposer(planner=lambda _: Effect("config", "set", "log.level", 5))
-        with self.assertRaises(ValueError):
-            proposer.plan("raise verbosity")
+    def test_non_string_preconditions_are_refused_on_both_proposer_paths(self) -> None:
+        for bad in (5, True, 1.5, ["x"], {"a": "b"}):  # None means "no precondition"
+            planned = Proposer(
+                planner=lambda _, bad=bad: Effect("config", "set", "log.level", "x", bad)
+            )
+            with self.subTest(path="direct", precondition=repr(bad)):
+                with self.assertRaises(ValueError):
+                    self.sys.proposer.propose_config_change(
+                        "log.level", "x", precondition=bad
+                    )
+            with self.subTest(path="planner", precondition=repr(bad)):
+                with self.assertRaises(ValueError):
+                    planned.plan("raise verbosity")
 
     def test_authority_rejects_before_policy_or_sequence(self) -> None:
         calls: list = []
