@@ -94,6 +94,9 @@ These are explicit so no result is read as more than it is:
 14. **A committed redemption does not lose its evidence to a crash.** Recovery
     republishes the original receipt from the owner's ledger, validates it first,
     and never executes anything. → `test_publication_recovery`
+15. **One proposal has at most one effect**, however many grants are issued for it.
+    Grants carry a signed proposal id, and a fresh grant inherits an `UNKNOWN` or
+    rolled-back state. → `test_weaver_acceptance::ProposalIdempotencyTest`
 
 ### Audited input inventory (basis for the path-substitution claim)
 
@@ -192,9 +195,10 @@ original receipt, and an expired grant with an undetermined history is `UNKNOWN`
 
 **Assumptions and gaps:**
 
-- **Running a proposal again is a new attempt.** `Broker.run` issues a new grant
-  each time, so a caller that lost the answer and calls it again applies the change
-  again. Nothing links a proposal to its earlier grant. Use the same grant to retry.
+- **A proposal, not its content, is what has at most one effect.** Running the same
+  proposal again returns its original receipt, or `UNKNOWN` if its history is
+  undeterminable. Two separate proposals for the same change are two decisions, so
+  a caller that builds a new proposal after losing an answer can still repeat it.
 - **The owner's ledger must survive.** If it is rolled back, a receipt that was
   never published cannot be rebuilt.
 - **The executor key must persist.** Receipts signed by a retired key are reported
@@ -301,7 +305,7 @@ can enforce.
 ## What is deferred (honest limitations)
 
 - **OS isolation is verified only where the tests can run as root.** The
-  two-uid tests (`test_os_isolation`) skip without root and two non-root users;
+  separate-user tests (`test_os_isolation`) skip without root and three other users;
   an independent review run without root therefore did **not** verify SEC-001..004.
   The in-process API boundary (no public ungated mutator) is tested everywhere.
 - **Key custody.** Keys are generated in-memory for the demo. Production keys

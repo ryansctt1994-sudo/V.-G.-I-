@@ -7,7 +7,7 @@ partially covered (the easy direction, or by-design rather than by-attack), and
 not actually exercise.
 
 Run everything with `python -m unittest discover -s tests`. The OS-isolation
-family requires root and two non-root users; it skips cleanly otherwise — and a
+family requires root and three other users; it skips cleanly otherwise — and a
 skipped test verifies nothing. A `✓` below means "enforced by a test in this repo
 and passing in the author's environment"; it is **not** a claim of independent
 verification. That is tracked separately in the Definition of Done.
@@ -149,6 +149,12 @@ repeating a `set` does not show in the stored value. `make test-mutants` removes
 each guard in turn, here and at the JSON boundary, and requires a test to fail.
 Assumptions and gaps are listed in THREAT_MODEL.md, "Publishing receipts after a
 crash".
+
+## Weaver OS v0.1 acceptance criteria
+
+See [`WEAVER_OS_ACCEPTANCE.md`](WEAVER_OS_ACCEPTANCE.md): 6 PASS, 6 PARTIAL, 1 FAIL,
+8 NOT RUN, all local reproduction. That review also found and fixed a bypass of the
+`UNKNOWN` rule: rerunning a proposal got a fresh grant and executed.
 
 ## Definition of Done (milestone)
 

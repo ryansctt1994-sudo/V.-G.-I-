@@ -47,6 +47,7 @@ earlier research. These are the bar a clean rebuild has to clear:
 | **Crash recovery** — real SIGKILL at each boundary + restart; no partial effect, no double-apply; an undeterminable prior execution **blocks as `UNKNOWN`** instead of re-running | `test_crash_recovery` |
 | **Tamper-evident ledger** — hash chain detects alteration/delete/reorder; external checkpoint catches full rewrite | `test_ledger` |
 | **Input hardening** — effect surface rejects any smuggled path/descriptor field | `test_input_hardening` |
+| **One proposal, one effect** — rerunning a proposal returns its original receipt, and can't escape an `UNKNOWN` outcome | `test_weaver_acceptance` |
 | **Receipt publication recovery** — a crash between commit and publication is repaired from the owner's ledger with the original receipt, never by re-executing; bad or conflicting receipts are reported, not accepted | `test_publication_recovery` |
 | **JSON trust boundary** — ambiguous, non-finite or non-canonicalizable input is refused before policy, signing or reservation | `test_json_boundary` |
 
